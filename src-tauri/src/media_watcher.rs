@@ -482,6 +482,66 @@ pub fn send_media_command(_action: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn is_supported_music_session(source_app: &str, album: &str) -> bool {
+    let app = source_app.trim().to_lowercase();
+    let has_album = !album.trim().is_empty();
+
+    // Explicitly ignore regular YouTube PWA/site sessions.
+    if app.contains("agimnkijcaahngcdmfeangaknmldooml") || app.contains("www.youtube.com") {
+        return false;
+    }
+
+    // Dedicated music apps and YouTube Music clients/PWAs.
+    const MUSIC_APPS: &[&str] = &[
+        "spotify",
+        "applemusic",
+        "apple music",
+        "itunes",
+        "cider",
+        "cinhimbnkkaeohfgghhklpknlkffjgod", // YouTube Music PWA
+        "youtubemusic",
+        "youtube music",
+        "ytmusic",
+        "music.youtube.com",
+        "th-ch", // pear-desktop / th-ch YouTube Music
+        "tidal",
+        "deezer",
+        "qobuz",
+        "amazon music",
+        "amazonmusic",
+        "foobar2000",
+        "musicbee",
+        "aimp",
+        "winamp",
+        "plexamp",
+        "roon",
+    ];
+    if MUSIC_APPS.iter().any(|k| app.contains(k)) {
+        return true;
+    }
+
+    // Generic browsers can report both regular YouTube videos (empty album)
+    // and music web players like music.youtube.com (populated album).
+    const BROWSERS: &[&str] = &[
+        "chrome",
+        "msedge",
+        "edge",
+        "firefox",
+        "brave",
+        "opera",
+        "vivaldi",
+        "arc",
+        "zen",
+        "waterfox",
+        "chromium",
+    ];
+    if BROWSERS.iter().any(|b| app.contains(b)) {
+        return has_album;
+    }
+
+    has_album
+}
+
 #[cfg(windows)]
 pub fn read_current_media(
     last_art_track_key: &mut String,
@@ -491,6 +551,7 @@ pub fn read_current_media(
     track_switched_at_ms: &mut u64,
 ) -> MediaPollResult {
     use windows::Media::Control::{
+        GlobalSystemMediaTransportControlsSession,
         GlobalSystemMediaTransportControlsSessionManager,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus,
     };
@@ -510,6 +571,45 @@ pub fn read_current_media(
         Some(buf)
     }
 
+    fn inspect_session(
+        session: &GlobalSystemMediaTransportControlsSession,
+    ) -> Option<(
+        String,
+        bool,
+        String,
+        String,
+        String,
+        Option<IRandomAccessStreamReference>,
+    )> {
+        let source_app = session
+            .SourceAppUserModelId()
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+
+        let is_playing = session
+            .GetPlaybackInfo()
+            .and_then(|info| info.PlaybackStatus())
+            .map(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+            .unwrap_or(false);
+
+        let (title, artist, album, thumb_ref) =
+            match session.TryGetMediaPropertiesAsync().and_then(|op| op.get()) {
+                Ok(props) => (
+                    props.Title().map(|s| s.to_string()).unwrap_or_default(),
+                    props.Artist().map(|s| s.to_string()).unwrap_or_default(),
+                    props.AlbumTitle().map(|s| s.to_string()).unwrap_or_default(),
+                    props.Thumbnail().ok(),
+                ),
+                Err(_) => (String::new(), String::new(), String::new(), None),
+            };
+
+        if title.trim().is_empty() || !is_supported_music_session(&source_app, &album) {
+            return None;
+        }
+
+        Some((source_app, is_playing, title, artist, album, thumb_ref))
+    }
+
     let empty = || MediaPollResult {
         snapshot: MediaSnapshot::default(),
         album_art_data_url: None,
@@ -522,31 +622,16 @@ pub fn read_current_media(
     let Ok(mgr) = mgr_op.get() else {
         return empty();
     };
-    let Ok(session) = mgr.GetCurrentSession() else {
+
+    let Ok(current) = mgr.GetCurrentSession() else {
         return empty();
     };
-
-    let source_app = session
-        .SourceAppUserModelId()
-        .map(|s| s.to_string())
-        .unwrap_or_default();
-
-    let is_playing = session
-        .GetPlaybackInfo()
-        .and_then(|info| info.PlaybackStatus())
-        .map(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
-        .unwrap_or(false);
-
-    let (title, artist, album, thumb_ref) =
-        match session.TryGetMediaPropertiesAsync().and_then(|op| op.get()) {
-            Ok(props) => (
-                props.Title().map(|s| s.to_string()).unwrap_or_default(),
-                props.Artist().map(|s| s.to_string()).unwrap_or_default(),
-                props.AlbumTitle().map(|s| s.to_string()).unwrap_or_default(),
-                props.Thumbnail().ok(),
-            ),
-            Err(_) => (String::new(), String::new(), String::new(), None),
-        };
+    let Some((source_app, is_playing, title, artist, album, thumb_ref)) =
+        inspect_session(&current)
+    else {
+        return empty();
+    };
+    let session = current;
 
     let (position_ms, duration_ms, updated_at_epoch_ms) = match session.GetTimelineProperties() {
         Ok(tl) => {
@@ -656,5 +741,32 @@ pub fn read_current_media(
         snapshot: MediaSnapshot::default(),
         album_art_data_url: None,
         album_art_min_dim: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_supported_music_session;
+
+    #[test]
+    fn accepts_dedicated_music_apps() {
+        assert!(is_supported_music_session("Spotify.exe", ""));
+        assert!(is_supported_music_session("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", ""));
+        assert!(is_supported_music_session("MSEdge._crx_cinhimbnkkaeohfgghhklpknlkffjgod", ""));
+        assert!(is_supported_music_session("com.github.th-ch.youtube-music", ""));
+    }
+
+    #[test]
+    fn rejects_regular_youtube_and_browser_videos() {
+        assert!(!is_supported_music_session("Chrome._crx_agimnkijcaahngcdmfeangaknmldooml", "Some Album"));
+        assert!(!is_supported_music_session("chrome.exe", ""));
+        assert!(!is_supported_music_session("msedge.exe", ""));
+        assert!(!is_supported_music_session("firefox.exe", ""));
+    }
+
+    #[test]
+    fn accepts_browser_music_with_album_metadata() {
+        assert!(is_supported_music_session("chrome.exe", "Random Access Memories"));
+        assert!(is_supported_music_session("msedge.exe", "After Hours"));
     }
 }
