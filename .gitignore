@@ -5,6 +5,14 @@ node_modules/
 dist/
 src-tauri/target/
 
+# AI / editor / local tooling
+.agents/
+.codex/
+.freebuff/
+.gemini/
+.impeccable/
+.freebuff_ref_sample01.jpg
+
 # Environment & local files
 .env
 .env.*
