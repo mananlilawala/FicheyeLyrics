@@ -4,6 +4,7 @@
 
 **Bring your Windows desktop to life with time-synced lyrics and flowing album-art shaders.**
 
+[![Release](https://img.shields.io/github/v/release/mananlilawala/FicheyeLyrics?style=for-the-badge&color=38bdf8)](https://github.com/mananlilawala/FicheyeLyrics/releases/latest)
 [![Windows](https://img.shields.io/badge/Platform-Windows%2010%20%26%2011-0078D6?style=for-the-badge&logo=windows)](https://github.com/mananlilawala/FicheyeLyrics/releases/latest)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-FFC131?style=for-the-badge&logo=tauri&logoColor=black)](https://tauri.app/)
 [![Rust](https://img.shields.io/badge/Rust-Native%20Backend-000000?style=for-the-badge&logo=rust)](https://www.rust-lang.org/)
@@ -29,9 +30,25 @@ No extra windows cluttering your screen — just press play on **Spotify**, **Ap
 
 - **Automatic Media Sync (SMTC)**: Hooks into the Windows System Media Transport Controls API to detect track changes, album art, and exact playback timestamps.
 - **Custom WebGL Shader Pipeline**: Multi-pass rendering with Kawase blur, dynamic album-art palette extraction, tinting, and fisheye typography distortion.
-- **Behind-the-Icons Wallpaper Layer**: Attaches cleanly to the Windows desktop wallpaper layer so your desktop icons and taskbar remain interactive.
-- **Lightweight Tray & Floating Pill**: Runs quietly in the system tray with a minimal floating control pill and a dedicated settings window.
+- **Behind-the-Icons Wallpaper Layer**: Attaches cleanly to the Windows `WorkerW` desktop wallpaper layer so your desktop icons and taskbar stay fully interactive.
+- **Lightweight Tray & Floating Pill**: Runs quietly in the system tray with a minimal floating control pill (`pill.html`) and a dedicated settings window (`settings.html`).
 - **Zero-Config Experience**: Works out of the box with major Windows media players without requiring API keys or browser extensions.
+
+## Supported Media Players
+
+Works with any player that reports playback state to Windows SMTC, including:
+
+- **Spotify** (Desktop & Microsoft Store)
+- **Apple Music** (Windows app)
+- **YouTube Music** (Desktop / Chromium PWA)
+
+## Installation (Windows 10 / 11)
+
+1. Go to the [Latest Release](https://github.com/mananlilawala/FicheyeLyrics/releases/latest).
+2. Download either:
+   - **`FicheyeLyrics-Setup.exe`** — standard Windows installer
+   - **`FicheyeLyrics.exe`** — standalone portable executable
+3. Launch **Ficheye Lyrics** and start playing music. Control playback or open settings from the system tray icon or floating pill.
 
 ## Architecture
 
@@ -42,13 +59,26 @@ No extra windows cluttering your screen — just press play on **Spotify**, **Ap
 | **Lyrics & Palette** | Rust (`lyrics.rs`, `palette.rs`) | Synced lyrics fetching/parsing and dominant color extraction |
 | **Visuals** | TypeScript + WebGL (`src/renderer/`) | Fullscreen shaders (`kawase`, `fisheye`, `background`, `tint`) and typography engine |
 
+### Project Layout
+
+```text
+FicheyeLyrics/
+├── src/            # WebGL renderer, shaders, pill & settings UI
+├── src-tauri/      # Rust backend, Windows SMTC watcher, WorkerW integration
+├── landing/        # Project landing page
+├── assets/         # Showcase media
+├── index.html      # Wallpaper canvas entry
+├── pill.html       # Floating control pill entry
+└── settings.html   # Settings window entry
+```
+
 ## Getting Started (Development)
 
 ### Prerequisites
 
 - **Windows 10 or 11**
 - **Node.js** (v18+)
-- **Rust & Cargo** (for Tauri)
+- **Rust & Cargo** (for Tauri v2)
 
 ### Run Locally
 
@@ -66,6 +96,8 @@ npm run tauri dev
 npm run tauri build
 ```
 
-## License
+## Author & Links
 
-Built by [Manan Lilawala](https://github.com/mananlilawala).
+- Built by [Manan Lilawala](https://github.com/mananlilawala)
+- Website: [ficheye-lyrics.vercel.app](https://ficheye-lyrics.vercel.app)
+- Portfolio: [mananlilawala](https://github.com/mananlilawala/my_portfolio)
