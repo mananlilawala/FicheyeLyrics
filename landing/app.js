@@ -27,7 +27,7 @@
   const emptySub = document.getElementById("showcase-empty-sub");
 
   let activeClipName = "Song Transitions";
-  let activeClipSrc = "./videos/hero.mp4";
+  let activeClipSrc = "./videos/hero.webm";
 
   wireVideoFallback(showcaseVideo, showcaseEmpty, () => {
     const rel = activeClipSrc.replace("./", "landing/");
@@ -41,7 +41,7 @@
   clipBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       const src = btn.getAttribute("data-src");
-      const name = btn.getAttribute("data-name") || "Showcase";
+      const name = btn.getAttribute("data-name") || "Demo";
       if (!src || !showcaseVideo) return;
 
       clipBtns.forEach((b) => b.classList.remove("active"));

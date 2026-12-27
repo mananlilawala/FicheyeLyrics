@@ -1,4 +1,4 @@
-Recorded MP4 demo clips used by `landing/index.html`:
+Recorded WebM demo clips used by `landing/index.html`:
 
-- `hero.mp4` — Main desktop recording (shown in the hero and under "Song Transitions")
-- `hover-pill.mp4` — Top-edge hover control pill & smooth pause/resume fade (default clip in "See it in motion")
+- `hero.webm`: Main desktop recording (shown under "Song Transitions")
+- `hover-pill.webm`: Top-edge hover control pill and pause/resume fade (shown in the hero)
