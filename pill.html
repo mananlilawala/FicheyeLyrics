@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Fisheye Pill</title>
+    <link rel="stylesheet" href="/src/pill/pill.css" />
+  </head>
+  <body>
+    <div class="pill-nub" aria-hidden="true"></div>
+    <div id="pill-shell" class="pill-shell">
+      <div class="pill-art-wrap">
+        <img id="pill-art" alt="" />
+        <div id="pill-art-fallback" class="pill-art-fallback">♪</div>
+      </div>
+
+      <div class="pill-meta">
+        <div id="pill-title" class="pill-title">No music playing</div>
+        <div id="pill-artist" class="pill-artist">Hover top edge</div>
+      </div>
+
+      <div class="pill-controls">
+        <button id="btn-prev" class="pill-btn" title="Previous" aria-label="Previous">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2.2v12H6V6zm3.8 6 8.2 6V6l-8.2 6z"/></svg>
+        </button>
+        <button id="btn-play" class="pill-btn primary" title="Play / Pause" aria-label="Play or Pause">
+          <svg id="ico-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          <svg id="ico-pause" viewBox="0 0 24 24" fill="currentColor" style="display:none;"><path d="M6 5h4.2v14H6V5zm7.8 0H18v14h-4.2V5z"/></svg>
+        </button>
+        <button id="btn-next" class="pill-btn" title="Next" aria-label="Next">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.8 6H18v12h-2.2V6zM6 18l8.2-6L6 6v12z"/></svg>
+        </button>
+        <span class="pill-sep"></span>
+        <button id="btn-full" class="pill-btn" title="Toggle Fullscreen" aria-label="Toggle Fullscreen">
+          <svg id="ico-enter-fs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+          <svg id="ico-exit-fs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></svg>
+        </button>
+        <button id="btn-settings" class="pill-btn" title="Settings" aria-label="Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.42 1.09H21a2 2 0 1 1 0 4h-.09c-.65.07-1.16.49-1.51 1z"/></svg>
+        </button>
+      </div>
+    </div>
+    <script type="module" src="/src/pill/pill.ts"></script>
+  </body>
+</html>

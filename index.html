@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ficheye Lyrics Wallpaper</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,600;1,700;1,800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        user-select: none;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+        font-family: "Plus Jakarta Sans", "Inter", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+      }
+      #gl-canvas {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        opacity: 0;
+        transition: opacity 750ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      #gl-canvas.visible {
+        opacity: 1;
+      }
+
+      /* Fullscreen layout stage sitting seamlessly over blurred album art WebGL2 bg */
+      #stage {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 6vh 7vw;
+        gap: 6.5vw;
+        opacity: 0;
+        transition: opacity 750ms cubic-bezier(0.22, 1, 0.36, 1);
+        pointer-events: none;
+      }
+      #stage.visible {
+        opacity: 1;
+      }
+      #stage.centered {
+        justify-content: center;
+      }
+      #stage.split {
+        justify-content: space-between;
+      }
+
+      /* Left-side crisp album art card (inspired by BetterLyrics / YouTube Music full view) */
+      #album-card {
+        flex: 0 0 min(31vw, 52vh);
+        max-width: 500px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        transform: translateY(-1vh);
+      }
+      #album-card.hidden {
+        display: none;
+      }
+      .art-frame {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 1 / 1;
+        border-radius: 16px;
+        overflow: hidden;
+        background: rgba(255, 255, 255, 0.08);
+        box-shadow:
+          0 28px 65px rgba(0, 0, 0, 0.38),
+          0 8px 20px rgba(0, 0, 0, 0.22),
+          inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+      }
+      #album-art-img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+        opacity: 0;
+        transform: scale(1.0);
+        transform-origin: center center;
+        will-change: transform, opacity;
+        transition: opacity 420ms ease;
+      }
+      #album-art-img.loaded {
+        opacity: 1;
+      }
+      @keyframes cover-breathe {
+        0% {
+          transform: scale(1.0) translate3d(0, 0, 0);
+        }
+        50% {
+          transform: scale(1.065) translate3d(-1.2%, -1.0%, 0);
+        }
+        100% {
+          transform: scale(1.0) translate3d(0, 0, 0);
+        }
+      }
+      #album-art-img.loaded.is-playing {
+        animation: cover-breathe 18s ease-in-out infinite;
+      }
+      #album-art-video {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 480ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      #album-art-video.loaded {
+        opacity: 1;
+      }
+      #album-art-placeholder {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: linear-gradient(135deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.04));
+        color: rgba(255, 255, 255, 0.72);
+        font-size: 48px;
+      }
+      .meta-block {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 0 2px;
+      }
+      #card-title {
+        font-size: clamp(20px, 1.8vw, 28px);
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: rgba(255, 255, 255, 0.96);
+        text-shadow: 0 2px 16px rgba(0, 0, 0, 0.22);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #card-sub {
+        font-size: clamp(13px, 1.05vw, 16px);
+        font-weight: 500;
+        color: rgba(255, 255, 255, 0.68);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .progress-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        padding: 0 2px;
+      }
+      .progress-track {
+        position: relative;
+        width: 100%;
+        height: 4px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.24);
+        overflow: visible;
+      }
+      .progress-fill {
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 0%;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.96);
+        box-shadow: 0 0 12px rgba(255, 255, 255, 0.45);
+      }
+      .progress-thumb {
+        position: absolute;
+        top: 50%;
+        left: 0%;
+        width: 11px;
+        height: 11px;
+        border-radius: 50%;
+        background: #ffffff;
+        transform: translate(-50%, -50%);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+      }
+      .time-row {
+        display: flex;
+        justify-content: space-between;
+        font-size: 12px;
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+        color: rgba(255, 255, 255, 0.68);
+      }
+
+      /* Compact centered dark-glass capsule (no heavy backdrop-filter over live WebGL = huge GPU savings!) */
+      .card-controls {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        align-self: center;
+        width: fit-content;
+        gap: 6px;
+        margin: 8px auto 0;
+        padding: 5px 8px;
+        border-radius: 999px;
+        background: rgba(14, 13, 20, 0.62);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+        pointer-events: auto;
+        opacity: 0.92;
+        transition: opacity 200ms ease, background 200ms ease;
+      }
+      .ctrl-sep {
+        width: 1px;
+        height: 20px;
+        margin: 0 3px;
+        background: rgba(255, 255, 255, 0.18);
+      }
+      .card-controls:hover {
+        opacity: 1;
+        background: rgba(14, 13, 20, 0.54);
+      }
+      .ctrl-group {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .ctrl-btn {
+        width: 34px;
+        height: 34px;
+        border-radius: 999px;
+        border: none;
+        background: transparent;
+        color: rgba(255, 255, 255, 0.88);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: background 140ms ease, transform 110ms ease;
+      }
+      .ctrl-btn svg {
+        width: 16px;
+        height: 16px;
+      }
+      .ctrl-btn:hover {
+        background: rgba(255, 255, 255, 0.14);
+        color: #ffffff;
+      }
+      .ctrl-btn:active {
+        transform: scale(0.92);
+      }
+      .ctrl-btn.primary {
+        width: 38px;
+        height: 38px;
+        background: rgba(255, 255, 255, 0.94);
+        color: #111018;
+      }
+      .ctrl-btn.primary:hover {
+        background: #ffffff;
+      }
+
+      /* Right-side BetterLyrics smooth scrolling lyrics container */
+      #better-lyrics {
+        flex: 1 1 auto;
+        height: 82vh;
+        position: relative;
+        overflow: hidden;
+        display: none;
+        mask-image: linear-gradient(
+          to bottom,
+          transparent 0%,
+          rgba(0, 0, 0, 0.6) 12%,
+          #000 24%,
+          #000 72%,
+          rgba(0, 0, 0, 0.45) 88%,
+          transparent 100%
+        );
+        -webkit-mask-image: linear-gradient(
+          to bottom,
+          transparent 0%,
+          rgba(0, 0, 0, 0.6) 12%,
+          #000 24%,
+          #000 72%,
+          rgba(0, 0, 0, 0.45) 88%,
+          transparent 100%
+        );
+      }
+      #better-lyrics.active {
+        display: block;
+      }
+      #bl-scroll {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 0;
+        display: flex;
+        flex-direction: column;
+        gap: clamp(18px, 2.5vh, 30px);
+        padding: 40vh 12px 45vh 0;
+        will-change: transform;
+        transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      #stage.centered #bl-scroll {
+        align-items: center;
+        text-align: center;
+        padding-left: 0;
+      }
+      .bl-line {
+        font-size: clamp(26px, 2.75vw, 44px);
+        font-weight: 700;
+        line-height: 1.24;
+        letter-spacing: -0.025em;
+        transform-origin: left center;
+        transition:
+          opacity 480ms cubic-bezier(0.22, 1, 0.36, 1),
+          filter 480ms cubic-bezier(0.22, 1, 0.36, 1),
+          transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
+        text-shadow: 0 4px 24px rgba(0, 0, 0, 0.16);
+      }
+      #stage.centered .bl-line {
+        transform-origin: center center;
+        max-width: 78vw;
+      }
+      .bl-line.is-active {
+        opacity: 1;
+        filter: blur(0px);
+        transform: scale(1.03);
+      }
+      .bl-line.is-near {
+        opacity: 0.62;
+        filter: blur(0px);
+        transform: scale(0.985);
+      }
+      .bl-line.is-mid {
+        opacity: 0.36;
+        filter: blur(0.4px);
+        transform: scale(0.96);
+      }
+      .bl-line.is-far {
+        opacity: 0.18;
+        filter: blur(0.8px);
+        transform: scale(0.94);
+      }
+      .bl-line.is-past {
+        opacity: 0.28;
+        filter: blur(0.3px);
+      }
+      .bl-word {
+        display: inline-block;
+        margin-right: 0.26em;
+        color: var(--bl-dim, rgba(255, 255, 255, 0.42));
+        transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+        will-change: transform, color;
+      }
+      .bl-word.sung {
+        color: var(--bl-bright, #ffffff);
+      }
+      .bl-word.singing {
+        color: var(--bl-bright, #ffffff);
+        text-shadow: 0 0 22px rgba(255, 255, 255, 0.48);
+        transform: translateY(-1.5px) scale(1.035);
+      }
+      .bl-empty {
+        font-size: clamp(24px, 2.3vw, 36px);
+        font-weight: 700;
+        color: rgba(255, 255, 255, 0.72);
+        letter-spacing: -0.02em;
+      }
+
+      /* Optional tiny corner track badge (used when Album Card is off) */
+      #track-badge {
+        position: fixed;
+        left: 36px;
+        bottom: 32px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        opacity: 0;
+        transition: opacity 750ms cubic-bezier(0.22, 1, 0.36, 1);
+        pointer-events: none;
+        color: rgba(255, 255, 255, 0.76);
+        text-shadow: 0 2px 14px rgba(0, 0, 0, 0.35);
+      }
+      #track-badge.visible {
+        opacity: 1;
+      }
+      #track-title {
+        font-size: 13.5px;
+        font-weight: 700;
+        color: rgba(255, 255, 255, 0.92);
+      }
+      #track-artist {
+        font-size: 11.5px;
+        font-weight: 500;
+        color: rgba(255, 255, 255, 0.62);
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="gl-canvas"></canvas>
+
+    <div id="stage" class="split">
+      <div id="album-card">
+        <div class="art-frame">
+          <div id="album-art-placeholder">♪</div>
+          <img id="album-art-img" alt="" />
+          <video id="album-art-video" autoplay loop muted playsinline preload="auto"></video>
+        </div>
+        <div class="meta-block">
+          <div id="card-title">Play music to begin</div>
+          <div id="card-sub">Synced lyrics wallpaper</div>
+        </div>
+        <div class="progress-wrap">
+          <div class="progress-track">
+            <div id="progress-fill" class="progress-fill"></div>
+            <div id="progress-thumb" class="progress-thumb"></div>
+          </div>
+          <div class="time-row">
+            <span id="time-cur">0:00</span>
+            <span id="time-dur">0:00</span>
+          </div>
+          <div class="card-controls" id="card-controls">
+            <div class="ctrl-group">
+              <button id="sc-prev" class="ctrl-btn" title="Previous" aria-label="Previous">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2.2v12H6V6zm3.8 6 8.2 6V6l-8.2 6z"/></svg>
+              </button>
+              <button id="sc-play" class="ctrl-btn primary" title="Play / Pause" aria-label="Play or Pause">
+                <svg id="sc-ico-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                <svg id="sc-ico-pause" viewBox="0 0 24 24" fill="currentColor" style="display:none;"><path d="M6 5h4.2v14H6V5zm7.8 0H18v14h-4.2V5z"/></svg>
+              </button>
+              <button id="sc-next" class="ctrl-btn" title="Next" aria-label="Next">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.8 6H18v12h-2.2V6zM6 18l8.2-6L6 6v12z"/></svg>
+              </button>
+            </div>
+            <span class="ctrl-sep"></span>
+            <div class="ctrl-group">
+              <button id="sc-full" class="ctrl-btn" title="Toggle Fullscreen" aria-label="Toggle Fullscreen">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+              </button>
+              <button id="sc-settings" class="ctrl-btn" title="Settings" aria-label="Settings">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.42 1.09H21a2 2 0 1 1 0 4h-.09c-.65.07-1.16.49-1.51 1z"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="better-lyrics">
+        <div id="bl-scroll"></div>
+      </div>
+    </div>
+
+    <div id="track-badge">
+      <div>
+        <div id="track-title"></div>
+        <div id="track-artist"></div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/renderer/wallpaperApp.ts"></script>
+  </body>
+</html>

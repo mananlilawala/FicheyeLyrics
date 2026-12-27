@@ -1,0 +1,186 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-27T11:22:00Z",
+  "title": "Design System: Fisheye Lyrics",
+  "extensions": {
+    "colorMeta": {
+      "obsidian-ground": {
+        "role": "neutral",
+        "displayName": "Obsidian Ground",
+        "canonical": "#09090b",
+        "tonalRamp": [
+          "#050507",
+          "#09090b",
+          "#111115",
+          "#16161c",
+          "#22222b",
+          "#3a3a47",
+          "#6f6f80",
+          "#f4f4f6"
+        ]
+      },
+      "obsidian-surface": {
+        "role": "neutral",
+        "displayName": "Obsidian Surface",
+        "canonical": "#111115",
+        "tonalRamp": [
+          "#09090b",
+          "#111115",
+          "#16161c",
+          "#1e1e26",
+          "#2c2c38",
+          "#484857",
+          "#8a8a9c",
+          "#f4f4f6"
+        ]
+      },
+      "lyric-gold": {
+        "role": "primary",
+        "displayName": "Lyric Gold",
+        "canonical": "#f5efc4",
+        "tonalRamp": [
+          "#2d2610",
+          "#594b1e",
+          "#8c762e",
+          "#b89c3b",
+          "#d8b442",
+          "#e7cd78",
+          "#f5efc4",
+          "#fbf8e6"
+        ]
+      },
+      "lyric-amber": {
+        "role": "secondary",
+        "displayName": "Lyric Amber",
+        "canonical": "#d8b442",
+        "tonalRamp": [
+          "#281f08",
+          "#503f10",
+          "#7d6219",
+          "#ad8826",
+          "#d8b442",
+          "#e5c86e",
+          "#f5efc4",
+          "#fcf8e8"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Hero H1 statement."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section headings."
+      },
+      "specimen": {
+        "displayName": "Specimen",
+        "purpose": "Live lyric stage & kinetic typography demos."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Explanatory copy and FAQ answers."
+      },
+      "mono-label": {
+        "displayName": "Mono Label",
+        "purpose": "Tabular specs, timestamps, and file sizes."
+      }
+    },
+    "shadows": [
+      {
+        "name": "stage-anchor",
+        "value": "0 24px 60px rgba(0, 0, 0, 0.55)",
+        "purpose": "Grounds the showcase video frame above the obsidian canvas."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out-expo",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Crisp deceleration for kinetic specimen shifts, accordion panels, and layer highlights."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "900px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Solid Button",
+      "kind": "button",
+      "refersTo": "button-solid",
+      "description": "Main Windows .exe download CTA.",
+      "html": "<a href=\"#\" class=\"ds-btn-solid\">Download FisheyeLyrics.exe</a>",
+      "css": ".ds-btn-solid { display:inline-flex; align-items:center; gap:8px; padding:12px 22px; border-radius:10px; background:#ffffff; color:#09090b; font-size:14px; font-weight:700; text-decoration:none; transition:background 0.2s, transform 0.22s cubic-bezier(0.16,1,0.3,1); } .ds-btn-solid:hover { background:#f5efc4; transform:translateY(-1px); } .ds-btn-solid:focus-visible { outline:2px solid #f5efc4; outline-offset:2px; }"
+    },
+    {
+      "name": "Outline Button",
+      "kind": "button",
+      "refersTo": "button-outline",
+      "description": "Secondary installer download CTA.",
+      "html": "<a href=\"#\" class=\"ds-btn-outline\">Download Setup (.exe)</a>",
+      "css": ".ds-btn-outline { display:inline-flex; align-items:center; gap:8px; padding:12px 20px; border-radius:10px; border:1px solid rgba(255,255,255,0.17); background:rgba(255,255,255,0.02); color:#f4f4f6; font-size:14px; font-weight:600; text-decoration:none; } .ds-btn-outline:hover { border-color:rgba(255,255,255,0.34); background:rgba(255,255,255,0.05); }"
+    },
+    {
+      "name": "Mood Selector Chip",
+      "kind": "chip",
+      "refersTo": "mood-chip",
+      "description": "Switches live WebGL2 Kawarp shader mood inside the desktop stage toolbar.",
+      "html": "<button type=\"button\" class=\"ds-mood-btn active\">Clear Flow · Gold</button>",
+      "css": ".ds-mood-btn { padding:6px 12px; border-radius:999px; font-size:12.5px; font-weight:600; color:#a6a6b6; border:1px solid transparent; background:transparent; cursor:pointer; } .ds-mood-btn.active { background:#f5efc4; color:#09090b; }"
+    },
+    {
+      "name": "Desktop Stage Frame",
+      "kind": "card",
+      "refersTo": "stage-frame",
+      "description": "16px-radius showcase container for the live WebGL2 shader and synced lyric preview.",
+      "html": "<div class=\"ds-stage-frame\">Midnight Horizon — Dancing under golden stars</div>",
+      "css": ".ds-stage-frame { border-radius:16px; border:1px solid rgba(255,255,255,0.17); background:#121217; color:#f4f4f6; padding:24px; box-shadow:0 28px 70px rgba(0,0,0,0.62); }"
+    },
+    {
+      "name": "Header Navigation",
+      "kind": "nav",
+      "description": "Sticky single-row obsidian bar with direct download link.",
+      "html": "<nav class=\"ds-nav\"><span>Fisheye Lyrics</span><div><a href=\"#\">Features</a><a href=\"#\">Animations</a></div></nav>",
+      "css": ".ds-nav { display:flex; align-items:center; justify-content:space-between; padding:16px 24px; background:rgba(9,9,11,0.86); border-bottom:1px solid rgba(255,255,255,0.09); color:#f4f4f6; font-size:13.5px; } .ds-nav a { color:#a6a6b6; margin-left:20px; text-decoration:none; } .ds-nav a:hover { color:#f4f4f6; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Nocturne Desktop Frame",
+    "overview": "Fisheye Lyrics treats the browser viewport like a quiet Windows desktop framed in deep matte obsidian, letting real-time WebGL2 Kawarp fluid shaders and crisp serif lyric specimens supply all visual energy. The system refuses marketing ornaments—no eyebrow kickers, no gradient headline text, no zero-offset neon halos, and no repetitive icon-card grids.\n\nSurfaces separate through subtle tonal shifts (#09090b ground to #111115 and #16161c interactive layers) and crisp 1px hairline rules (rgba(255, 255, 255, 0.09) to 0.17), keeping focus on the live interactive stage and direct executable downloads.",
+    "keyCharacteristics": [
+      "Deep obsidian ground paired with warm cream-gold focal accents drawn from the default Kinetic Stage palette.",
+      "Self-hosted Onest grotesque UI typography contrasted against Source Serif 4 lyric specimens and JetBrains Mono technical readouts.",
+      "Hairline-divided interactive splits, spec ledgers, and smooth exponential ease-out motion (cubic-bezier(0.16, 1, 0.3, 1))."
+    ],
+    "rules": [
+      {
+        "name": "The Single-Luminance Stage Rule",
+        "body": "Keep page chrome neutral obsidian so the live WebGL2 Kawarp stage carries all saturated color on the screen.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do self-host WOFF2 fonts in landing/fonts/ (Onest, Source Serif 4, JetBrains Mono) so standalone and offline opens render identically.",
+      "Do keep muted/quiet text at #9494a4 or lighter on #09090b to preserve >= 4.5:1 contrast.",
+      "Do use crisp inline SVGs (stroke=\"currentColor\") for all UI and lyric doodle icons."
+    ],
+    "donts": [
+      "Don't add eyebrow/kicker labels above headings, gradient headline text, zero-offset colored neon halos, or section numbers (01 / 02 / 03).",
+      "Don't invent synthetic testimonials, user counts, or performance claims not grounded in PRODUCT.md."
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "407638287c8f0a7356ece93f2c360c09fadf67fd940d8ac4c94bf9f62a0a3274"
+  }
+}
