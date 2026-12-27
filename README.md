@@ -9,7 +9,11 @@
 [![Rust](https://img.shields.io/badge/Rust-Native%20Backend-000000?style=for-the-badge&logo=rust)](https://www.rust-lang.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-WebGL%20Renderer-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 
-[Download Latest Release](https://github.com/mananlilawala/FicheyeLyrics/releases/latest) · [Report a Bug](https://github.com/mananlilawala/FicheyeLyrics/issues)
+[Live Website](https://ficheye-lyrics.vercel.app) · [Download Latest Release](https://github.com/mananlilawala/FicheyeLyrics/releases/latest) · [Report a Bug](https://github.com/mananlilawala/FicheyeLyrics/issues)
+
+<br />
+
+<img src="./assets/demo.gif" alt="Ficheye Lyrics Showcase" width="100%" />
 
 </div>
 
