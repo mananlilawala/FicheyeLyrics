@@ -2,6 +2,8 @@ use image::DynamicImage;
 use serde::de::DeserializeOwned;
 use std::io::Cursor;
 
+pub const APP_USER_AGENT: &str =
+    concat!("FisheyeLyricsWallpaper/", env!("CARGO_PKG_VERSION"), " (desktop-app)");
 pub const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_IMAGE_DIM: u32 = 4096;

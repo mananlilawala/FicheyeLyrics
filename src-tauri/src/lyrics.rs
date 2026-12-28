@@ -10,7 +10,7 @@ fn http_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
-            .user_agent("FisheyeLyricsWallpaper/0.3.0 (desktop-app)")
+            .user_agent(crate::http_utils::APP_USER_AGENT)
             .connect_timeout(std::time::Duration::from_secs(2))
             .timeout(std::time::Duration::from_secs(4))
             .pool_max_idle_per_host(6)
