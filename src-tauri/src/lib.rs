@@ -459,13 +459,19 @@ fn spawn_media_loop(app: AppHandle, media_wake: Arc<Notify>) {
                 }
             }
 
-            // Poll fast while waiting for delayed SMTC cover art after a skip, otherwise steady 280ms/550ms
-            let sleep_ms = if media.has_session && !has_art_for_track {
+            // Poll fast only briefly after a track switch while waiting for delayed SMTC art,
+            // then back off based on playback/session state to minimize idle CPU.
+            let awaiting_new_art = media.has_session
+                && !has_art_for_track
+                && now_epoch_ms().saturating_sub(track_switched_at_ms) < 3000;
+            let sleep_ms = if awaiting_new_art {
                 140
             } else if media.is_playing {
                 280
+            } else if media.has_session {
+                650
             } else {
-                550
+                1200
             };
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_millis(sleep_ms)) => {}
@@ -482,20 +488,51 @@ fn spawn_pill_hover_loop(app: AppHandle) {
         // Bumped every time the pill opens, so a delayed click-through from a previous
         // close never disables clicks while the pill is open again.
         let hover_gen = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let mut last_cursor: Option<(i32, i32)> = None;
+        let mut cached_monitor: Option<MonitorInfo> = None;
+        let mut cached_scale: f64 = 1.0;
+        let mut refresh_tick: u32 = 0;
 
         loop {
-            let target_monitor = {
-                let st = app.state::<SharedState>();
-                let cfg = st.config.lock().unwrap();
-                cfg.target_monitor
-            };
-            let pill_scale = app
-                .get_webview_window("pill")
-                .and_then(|p| p.scale_factor().ok())
-                .unwrap_or(1.0);
-            let inside = wallpaper::is_cursor_in_pill_zone(target_monitor, expanded, pill_scale);
+            let cur_pt = wallpaper::get_cursor_pos();
+            let cursor_moved = cur_pt != last_cursor;
 
-            if inside {
+            // When collapsed and the cursor hasn't moved, skip monitor enumeration,
+            // config lock, and WebView DPI queries entirely.
+            if !expanded && !cursor_moved {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                continue;
+            }
+            last_cursor = cur_pt;
+
+            // Refresh monitor & scale when expanded, on first run, or every ~12 active ticks
+            if expanded || cached_monitor.is_none() || refresh_tick >= 12 {
+                refresh_tick = 0;
+                let target_monitor = {
+                    let st = app.state::<SharedState>();
+                    let cfg = st.config.lock().unwrap();
+                    cfg.target_monitor
+                };
+                cached_monitor = wallpaper::get_target_monitor(target_monitor);
+                cached_scale = app
+                    .get_webview_window("pill")
+                    .and_then(|p| p.scale_factor().ok())
+                    .unwrap_or(1.0);
+            } else {
+                refresh_tick += 1;
+            }
+
+            let zone = match (cur_pt, cached_monitor.as_ref()) {
+                (Some(pt), Some(mon)) => {
+                    wallpaper::check_pill_zone(mon, pt, expanded, cached_scale)
+                }
+                _ => wallpaper::PillZoneCheck {
+                    inside: false,
+                    near_top: false,
+                },
+            };
+
+            if zone.inside {
                 leave_ticks = 0;
                 if !expanded {
                     expanded = true;
@@ -528,7 +565,8 @@ fn spawn_pill_hover_loop(app: AppHandle) {
                 }
             }
 
-            tokio::time::sleep(Duration::from_millis(40)).await;
+            let sleep_ms = if expanded || zone.near_top { 40 } else { 120 };
+            tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
         }
     });
 }

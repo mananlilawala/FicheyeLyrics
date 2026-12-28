@@ -101,7 +101,7 @@ pub mod win {
         list
     }
 
-    fn pick_monitor(target_monitor: Option<usize>) -> Option<MonitorInfo> {
+    pub fn pick_monitor(target_monitor: Option<usize>) -> Option<MonitorInfo> {
         let mons = enumerate_monitors();
         if mons.is_empty() {
             return None;
@@ -402,29 +402,25 @@ pub mod win {
         }
     }
 
+    pub fn get_cursor_pos() -> Option<(i32, i32)> {
+        let mut pt = POINT::default();
+        unsafe {
+            if GetCursorPos(&mut pt).is_ok() {
+                Some((pt.x, pt.y))
+            } else {
+                None
+            }
+        }
+    }
+
     pub fn is_cursor_in_pill_zone(target_monitor: Option<usize>, expanded: bool, scale: f64) -> bool {
         let Some(mon) = pick_monitor(target_monitor) else {
             return false;
         };
-        let mut pt = POINT::default();
-        unsafe {
-            if GetCursorPos(&mut pt).is_err() {
-                return false;
-            }
-        }
-        let s = scale.clamp(1.0, 3.0);
-        let cx = mon.x + mon.width / 2;
-        if expanded {
-            // Match the visible pill capsule (58px tall + 10px top margin) plus a small forgiving lip.
-            let half_w = (278.0 * s).round() as i32;
-            let h = (76.0 * s).round() as i32;
-            pt.y >= mon.y && pt.y <= mon.y + h && (pt.x - cx).abs() <= half_w
-        } else {
-            // Generous hover trigger along the top edge so the pill opens reliably.
-            let half_w = (190.0 * s).round() as i32;
-            let h = (14.0 * s).round() as i32;
-            pt.y >= mon.y && pt.y <= mon.y + h && (pt.x - cx).abs() <= half_w
-        }
+        let Some(pt) = get_cursor_pos() else {
+            return false;
+        };
+        super::check_pill_zone(&mon, pt, expanded, scale).inside
     }
 }
 
@@ -539,6 +535,58 @@ pub fn set_click_through(window: &WebviewWindow, ignore: bool) {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct PillZoneCheck {
+    pub inside: bool,
+    pub near_top: bool,
+}
+
+pub fn get_cursor_pos() -> Option<(i32, i32)> {
+    #[cfg(windows)]
+    {
+        win::get_cursor_pos()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+pub fn get_target_monitor(target_monitor: Option<usize>) -> Option<MonitorInfo> {
+    #[cfg(windows)]
+    {
+        win::pick_monitor(target_monitor)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = target_monitor;
+        None
+    }
+}
+
+pub fn check_pill_zone(
+    mon: &MonitorInfo,
+    pt: (i32, i32),
+    expanded: bool,
+    scale: f64,
+) -> PillZoneCheck {
+    let s = scale.clamp(1.0, 3.0);
+    let cx = mon.x + mon.width / 2;
+    let near_top_h = (80.0 * s).round() as i32;
+    let near_top = pt.1 >= mon.y && pt.1 <= mon.y + near_top_h;
+
+    let inside = if expanded {
+        let half_w = (278.0 * s).round() as i32;
+        let h = (76.0 * s).round() as i32;
+        pt.1 >= mon.y && pt.1 <= mon.y + h && (pt.0 - cx).abs() <= half_w
+    } else {
+        let half_w = (190.0 * s).round() as i32;
+        let h = (14.0 * s).round() as i32;
+        pt.1 >= mon.y && pt.1 <= mon.y + h && (pt.0 - cx).abs() <= half_w
+    };
+    PillZoneCheck { inside, near_top }
+}
+
 pub fn is_cursor_in_pill_zone(target_monitor: Option<usize>, expanded: bool, scale: f64) -> bool {
     #[cfg(windows)]
     {
@@ -548,5 +596,65 @@ pub fn is_cursor_in_pill_zone(target_monitor: Option<usize>, expanded: bool, sca
     {
         let _ = (target_monitor, expanded, scale);
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_pill_zone_detects_inside_and_near_top() {
+        let mon = MonitorInfo {
+            index: 0,
+            label: "Display 1".to_string(),
+            device_name: "DISPLAY1".to_string(),
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            is_primary: true,
+        };
+        assert!(check_pill_zone(&mon, (960, 5), false, 1.0).inside);
+        let near = check_pill_zone(&mon, (960, 50), false, 1.0);
+        assert!(!near.inside);
+        assert!(near.near_top);
+        let far = check_pill_zone(&mon, (960, 500), false, 1.0);
+        assert!(!far.inside);
+        assert!(!far.near_top);
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_pill_idle_polling_before_after() {
+        // Simulates 10 seconds of idle pill polling:
+        // Before: 250 calls (40 ms) to full EnumDisplayMonitors + GetCursorPos
+        let t0 = std::time::Instant::now();
+        for _ in 0..250 {
+            let _ = is_cursor_in_pill_zone(None, false, 1.0);
+        }
+        let before = t0.elapsed();
+
+        // After (stationary cursor): 50 calls (200 ms) to GetCursorPos only
+        let t1 = std::time::Instant::now();
+        for _ in 0..50 {
+            let _ = get_cursor_pos();
+        }
+        let after_stationary = t1.elapsed();
+
+        // After (moving cursor away from top): 83 calls (120 ms) with cached monitor
+        let mon = get_target_monitor(None);
+        let t2 = std::time::Instant::now();
+        for _ in 0..83 {
+            if let (Some(pt), Some(m)) = (get_cursor_pos(), mon.as_ref()) {
+                let _ = check_pill_zone(m, pt, false, 1.0);
+            }
+        }
+        let after_moving = t2.elapsed();
+
+        println!(
+            "10s idle pill polling CPU work: before={:?} (250 wakeups), after_stationary={:?} (50 wakeups), after_moving={:?} (83 wakeups)",
+            before, after_stationary, after_moving
+        );
     }
 }
