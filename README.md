@@ -101,3 +101,7 @@ npm run tauri build
 - Built by [Manan Lilawala](https://github.com/mananlilawala)
 - Website: [ficheye-lyrics.vercel.app](https://ficheye-lyrics.vercel.app)
 - Portfolio: [mananlilawala](https://github.com/mananlilawala/my_portfolio)
+
+## License
+
+Licensed under the [MIT License](./LICENSE) (c) 2026 Manan Lilawala.
