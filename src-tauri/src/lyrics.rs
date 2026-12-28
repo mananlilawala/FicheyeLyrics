@@ -130,6 +130,23 @@ fn decode_xml_entities(input: &str) -> String {
     out
 }
 
+/// Parses fractional seconds (`""`, `"5"`, `"45"`, `"123"`, `"1234"`) into milliseconds without slicing non-ASCII text.
+fn parse_frac_ms(frac: &str) -> Option<u64> {
+    if frac.is_empty() {
+        return Some(0);
+    }
+    if !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let slice = frac.get(..3).unwrap_or(frac);
+    let val = slice.parse::<u64>().ok()?;
+    Some(match slice.len() {
+        1 => val * 100,
+        2 => val * 10,
+        _ => val,
+    })
+}
+
 /// Parses TTML timestamps: `ss.fff`, `m:ss.fff`, or `hh:mm:ss.fff`
 fn parse_ttml_time_ms(raw: &str) -> Option<u64> {
     let s = raw.trim().trim_end_matches('s');
@@ -138,12 +155,10 @@ fn parse_ttml_time_ms(raw: &str) -> Option<u64> {
         let mut it = sf.split('.');
         let secs = it.next()?.parse::<u64>().ok()?;
         let frac = it.next().unwrap_or("");
-        let ms = match frac.len() {
-            0 => 0,
-            1 => frac.parse::<u64>().ok()? * 100,
-            2 => frac.parse::<u64>().ok()? * 10,
-            _ => frac[..3].parse::<u64>().ok()?,
-        };
+        if it.next().is_some() {
+            return None;
+        }
+        let ms = parse_frac_ms(frac)?;
         Some(secs * 1000 + ms)
     };
     match parts.len() {
@@ -290,12 +305,7 @@ pub fn parse_ttml(raw: &str, total_duration_ms: u64) -> (Vec<LyricLine>, bool) {
 }
 
 fn ts_to_ms(mins: u64, secs: u64, frac_str: &str) -> u64 {
-    let ms = match frac_str.len() {
-        0 => 0,
-        1 => frac_str.parse::<u64>().unwrap_or(0) * 100,
-        2 => frac_str.parse::<u64>().unwrap_or(0) * 10,
-        _ => frac_str[..3].parse::<u64>().unwrap_or(0),
-    };
+    let ms = parse_frac_ms(frac_str).unwrap_or(0);
     (mins * 60 + secs) * 1000 + ms
 }
 
