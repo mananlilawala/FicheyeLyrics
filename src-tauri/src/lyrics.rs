@@ -755,3 +755,94 @@ pub async fn fetch_lyrics(
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ttml_time_parses_valid_and_rejects_non_ascii_without_panic() {
+        assert_eq!(parse_ttml_time_ms("5.2s"), Some(5200));
+        assert_eq!(parse_ttml_time_ms("1:05.45"), Some(65450));
+        assert_eq!(parse_ttml_time_ms("01:02:03.4567"), Some(3_723_456));
+        assert_eq!(parse_ttml_time_ms(""), None);
+        assert_eq!(parse_ttml_time_ms("abc"), None);
+        // Non-ASCII multi-byte UTF-8 in fractional part must return None instead of panicking
+        assert_eq!(parse_ttml_time_ms("1.éé"), None);
+        assert_eq!(parse_ttml_time_ms("0:02.🎵🎶"), None);
+        assert_eq!(parse_ttml_time_ms("1:2:3:4"), None);
+    }
+
+    #[test]
+    fn parse_ttml_word_synced_unicode_and_malformed() {
+        let ttml = r#"
+        <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+          <body><div>
+            <p begin="0:01.00" end="0:04.50">
+              <span begin="0:01.00" end="0:02.00">Lanterns</span>
+              <span begin="0:02.10" end="0:03.20">glowing &amp; bright&#8217;</span>
+              <span ttm:role="x-bg"><span begin="0:03.00" end="0:04.00">(echo)</span></span>
+            </p>
+            <p begin="invalid" end="0:05.00">Skipped line</p>
+            <p begin="0:05.00">夜空に星が流れる</p>
+          </div></body>
+        </tt>"#;
+
+        let (lines, word_synced) = parse_ttml(ttml, 20_000);
+        assert!(word_synced);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].start_ms, 1000);
+        assert_eq!(lines[0].words.len(), 2);
+        assert_eq!(lines[0].words[0].text, "Lanterns");
+        assert_eq!(lines[0].words[1].text, "glowing & bright’");
+        assert_eq!(lines[1].text, "夜空に星が流れる");
+        assert!(!lines[1].words.is_empty());
+    }
+
+    #[test]
+    fn parse_lrc_standard_enhanced_and_malformed() {
+        let lrc = "\
+[ti:Made Up Song]
+not a timestamp line
+[00:12.50] Café lights under rain
+[00:04.1] <00:04.10> Paper <00:05.20> boats <00:06.30> drift
+[00:20.00]
+";
+        let (lines, word_synced) = parse_lrc(lrc, 30_000);
+        assert!(word_synced);
+        assert_eq!(lines.len(), 2);
+        // Sorted by timestamp
+        assert_eq!(lines[0].start_ms, 4100);
+        assert_eq!(lines[0].words.len(), 3);
+        assert_eq!(lines[0].words[1].text, "boats");
+        assert_eq!(lines[1].start_ms, 12500);
+        assert_eq!(lines[1].text, "Café lights under rain");
+    }
+
+    #[test]
+    fn parse_srt_and_vtt_with_unicode_and_bad_blocks() {
+        let vtt = "WEBVTT\r\n\r\nNOTE ignore this comment\r\n\r\n1\r\n00:00:02.500 --> 00:00:05.000\r\nSilver clouds drift\r\n\r\nbad block without timestamp\r\n\r\n2\r\n00:00:06,000 --> 00:00:08,250\r\n夢の中で 🌙\r\n";
+        let lines = parse_srt_or_vtt(vtt);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].start_ms, 2500);
+        assert_eq!(lines[0].end_ms, 5000);
+        assert_eq!(lines[0].text, "Silver clouds drift");
+        assert_eq!(lines[1].start_ms, 6000);
+        assert_eq!(lines[1].text, "夢の中で 🌙");
+    }
+
+    #[test]
+    fn parse_plain_text_and_local_file_dispatch() {
+        let plain = "First made-up line\n\nSecond café line\nThird 星 line";
+        let parsed = parse_local_file_content("notes.txt", plain, 12_000);
+        assert_eq!(parsed.source, "local");
+        assert!(!parsed.is_word_synced);
+        assert_eq!(parsed.lines.len(), 3);
+        assert_eq!(parsed.lines[0].start_ms, 0);
+        assert_eq!(parsed.lines[1].start_ms, 4000);
+        assert_eq!(parsed.lines[2].text, "Third 星 line");
+
+        let empty = parse_local_file_content("empty.txt", "   \n  ", 10_000);
+        assert!(empty.lines.is_empty());
+    }
+}
