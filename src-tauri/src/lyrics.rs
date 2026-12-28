@@ -565,10 +565,11 @@ async fn fetch_ttml_from_url(
     duration_ms: u64,
 ) -> Option<SyncedLyrics> {
     let resp = client.get(url).send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let body = resp.json::<BetterLyricsResp>().await.ok()?;
+    let body = crate::http_utils::read_json_limited::<BetterLyricsResp>(
+        resp,
+        crate::http_utils::MAX_JSON_BYTES,
+    )
+    .await?;
     let ttml = body.ttml.as_deref().filter(|s| !s.trim().is_empty())?;
     let (lines, is_word_synced) = parse_ttml(ttml, duration_ms);
     if lines.is_empty() {
@@ -634,9 +635,11 @@ async fn fetch_lrclib(
 
     let mut matched: Option<LrclibTrack> = None;
     if let Ok(resp) = client.get(&get_url).send().await {
-        if resp.status().is_success() {
-            matched = resp.json::<LrclibTrack>().await.ok();
-        }
+        matched = crate::http_utils::read_json_limited::<LrclibTrack>(
+            resp,
+            crate::http_utils::MAX_JSON_BYTES,
+        )
+        .await;
     }
 
     if matched
@@ -654,16 +657,19 @@ async fn fetch_lrclib(
             urlencoding::encode(&query)
         );
         if let Ok(resp) = client.get(&search_url).send().await {
-            if resp.status().is_success() {
-                if let Ok(list) = resp.json::<Vec<LrclibTrack>>().await {
-                    if let Some(best) = list.into_iter().find(|t| {
-                        t.synced_lyrics
-                            .as_deref()
-                            .map(|s| !s.trim().is_empty())
-                            .unwrap_or(false)
-                    }) {
-                        matched = Some(best);
-                    }
+            if let Some(list) = crate::http_utils::read_json_limited::<Vec<LrclibTrack>>(
+                resp,
+                crate::http_utils::MAX_JSON_BYTES,
+            )
+            .await
+            {
+                if let Some(best) = list.into_iter().find(|t| {
+                    t.synced_lyrics
+                        .as_deref()
+                        .map(|s| !s.trim().is_empty())
+                        .unwrap_or(false)
+                }) {
+                    matched = Some(best);
                 }
             }
         }

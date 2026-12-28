@@ -1,4 +1,5 @@
 mod config;
+mod http_utils;
 mod lyrics;
 mod media_watcher;
 mod palette;
@@ -151,12 +152,18 @@ fn import_local_lyrics(
     state: State<SharedState>,
     filename: String,
     content: String,
-) -> SyncedLyrics {
+) -> Result<SyncedLyrics, String> {
+    if content.len() > http_utils::MAX_LYRIC_FILE_BYTES {
+        return Err(format!(
+            "Lyric file too large (max {} KB)",
+            http_utils::MAX_LYRIC_FILE_BYTES / 1024
+        ));
+    }
     let duration_ms = state.current_media.lock().unwrap().duration_ms;
     let parsed = parse_local_file_content(&filename, &content, duration_ms);
     *state.current_lyrics.lock().unwrap() = parsed.clone();
     let _ = app.emit("lyrics-loaded", &parsed);
-    parsed
+    Ok(parsed)
 }
 
 #[tauri::command]

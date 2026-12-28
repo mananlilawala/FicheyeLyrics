@@ -595,12 +595,22 @@ function bindEvents(): void {
   fileInput?.addEventListener("change", async () => {
     const file = fileInput.files?.[0];
     if (!file) return;
-    const content = await file.text();
-    const parsed = await invoke<SyncedLyrics>("import_local_lyrics", {
-      filename: file.name,
-      content,
-    });
-    lyricStatus = `Imported ${parsed.lines.length} lines from ${file.name}`;
+    if (file.size > 1024 * 1024) {
+      lyricStatus = `File too large (max 1 MB): ${file.name}`;
+      render();
+      fileInput.value = "";
+      return;
+    }
+    try {
+      const content = await file.text();
+      const parsed = await invoke<SyncedLyrics>("import_local_lyrics", {
+        filename: file.name,
+        content,
+      });
+      lyricStatus = `Imported ${parsed.lines.length} lines from ${file.name}`;
+    } catch (err) {
+      lyricStatus = err instanceof Error ? err.message : String(err);
+    }
     render();
     fileInput.value = "";
   });
