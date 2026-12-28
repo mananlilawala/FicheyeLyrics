@@ -47,7 +47,7 @@ fn mix_rgb(a: (f32, f32, f32), b: (f32, f32, f32), t: f32) -> (f32, f32, f32) {
 /// NO hue rotations, NO fake magenta/purple shifts, NO artificial saturation blasts!
 /// So a deep blood-red cover yields exact blood-red + dark crimson + dusty rose.
 pub fn extract_palette(bytes: &[u8]) -> AlbumPalette {
-    let Ok(img) = image::load_from_memory(bytes) else {
+    let Some(img) = crate::http_utils::decode_image_bounded(bytes) else {
         return AlbumPalette::default();
     };
     let small = img

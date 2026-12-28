@@ -1,4 +1,6 @@
 mod config;
+mod http_utils;
+mod loops;
 mod lyrics;
 mod media_watcher;
 mod palette;
@@ -6,11 +8,9 @@ mod tray;
 mod wallpaper;
 
 use config::{load_config, save_config, AppConfig};
+use loops::{spawn_media_loop, spawn_pill_hover_loop};
 use lyrics::{fetch_lyrics, parse_local_file_content, SyncedLyrics};
-use media_watcher::{
-    fetch_hires_album_art, fetch_track_artwork_fast, now_epoch_ms, read_current_media,
-    send_media_command, MediaSnapshot,
-};
+use media_watcher::{send_media_command, MediaSnapshot};
 use palette::AlbumPalette;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -151,12 +151,18 @@ fn import_local_lyrics(
     state: State<SharedState>,
     filename: String,
     content: String,
-) -> SyncedLyrics {
+) -> Result<SyncedLyrics, String> {
+    if content.len() > http_utils::MAX_LYRIC_FILE_BYTES {
+        return Err(format!(
+            "Lyric file too large (max {} KB)",
+            http_utils::MAX_LYRIC_FILE_BYTES / 1024
+        ));
+    }
     let duration_ms = state.current_media.lock().unwrap().duration_ms;
     let parsed = parse_local_file_content(&filename, &content, duration_ms);
     *state.current_lyrics.lock().unwrap() = parsed.clone();
     let _ = app.emit("lyrics-loaded", &parsed);
-    parsed
+    Ok(parsed)
 }
 
 #[tauri::command]
@@ -226,304 +232,6 @@ async fn reload_lyrics(app: AppHandle, state: State<'_, SharedState>) -> Result<
     *state.current_lyrics.lock().unwrap() = fetched.clone();
     let _ = app.emit("lyrics-loaded", &fetched);
     Ok(fetched)
-}
-
-fn spawn_media_loop(app: AppHandle, media_wake: Arc<Notify>) {
-    tauri::async_runtime::spawn(async move {
-        let mut last_art_track_key = String::new();
-        let mut has_art_for_track = false;
-        let mut last_thumb_hash: u64 = 0;
-        let mut prev_track_thumb_hash: u64 = 0;
-        let mut track_switched_at_ms: u64 = 0;
-        let mut last_emitted_track = String::new();
-        let mut last_playing = false;
-        let mut paused_since_ms: Option<u64> = None;
-        let mut last_session_seen_ms: Option<u64> = None;
-        let mut last_track_switch_ms: Option<u64> = None;
-        let mut window_shown = false;
-        let visibility_gen = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-
-        loop {
-            let mut key_copy = last_art_track_key.clone();
-            let mut has_art_copy = has_art_for_track;
-            let mut hash_copy = last_thumb_hash;
-            let mut prev_hash_copy = prev_track_thumb_hash;
-            let mut switch_ms_copy = track_switched_at_ms;
-            let poll = tokio::task::spawn_blocking(move || {
-                let res = read_current_media(
-                    &mut key_copy,
-                    &mut has_art_copy,
-                    &mut hash_copy,
-                    &mut prev_hash_copy,
-                    &mut switch_ms_copy,
-                );
-                (res, key_copy, has_art_copy, hash_copy, prev_hash_copy, switch_ms_copy)
-            })
-            .await;
-
-            let (poll_res, new_key, new_has_art, new_hash, new_prev_hash, new_switch_ms) = match poll {
-                Ok(hex) => hex,
-                Err(_) => {
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                    continue;
-                }
-            };
-            last_art_track_key = new_key;
-            has_art_for_track = new_has_art;
-            last_thumb_hash = new_hash;
-            prev_track_thumb_hash = new_prev_hash;
-            track_switched_at_ms = new_switch_ms;
-            let mut media = poll_res.snapshot;
-
-            let state = app.state::<SharedState>();
-            let cfg = state.config.lock().unwrap().clone();
-            let preview_active = *state.preview_active.lock().unwrap();
-
-            let track_id = format!("{}|{}", media.title.trim(), media.artist.trim());
-            let track_changed = media.has_session && track_id != last_emitted_track;
-
-            if track_changed {
-                // Clear animated video loop on track switch, but keep the previous static cover
-                // smoothly until the new cover arrives (zero placeholder flash!).
-                *state.current_animated_art.lock().unwrap() = None;
-                let _ = app.emit("animated-art-updated", Option::<String>::None);
-            }
-
-            if let Some(pal) = media.palette.clone() {
-                *state.current_palette.lock().unwrap() = pal.clone();
-                let _ = app.emit("palette-updated", &pal);
-            } else if !track_changed {
-                media.palette = Some(state.current_palette.lock().unwrap().clone());
-            }
-
-            if let Some(art_url) = poll_res.album_art_data_url {
-                *state.current_album_art.lock().unwrap() = Some(art_url.clone());
-                let _ = app.emit("album-art-updated", Some(art_url));
-            }
-
-            // On track change, race BetterLyrics animated MP4 artwork + iTunes/Deezer hi-res cover concurrently
-            if track_changed {
-                let app_art = app.clone();
-                let title_art = media.title.clone();
-                let artist_art = media.artist.clone();
-                let album_art = media.album.clone();
-                let dur_art = media.duration_ms;
-                let expected_art_id = track_id.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Some(anim) =
-                        fetch_track_artwork_fast(&title_art, &artist_art, &album_art, dur_art).await
-                    {
-                        let st = app_art.state::<SharedState>();
-                        let cur = st.current_media.lock().unwrap();
-                        let cur_id = format!("{}|{}", cur.title.trim(), cur.artist.trim());
-                        drop(cur);
-                        if cur_id == expected_art_id {
-                            if let Some(s_url) = anim.static_data_url {
-                                *st.current_album_art.lock().unwrap() = Some(s_url.clone());
-                                let _ = app_art.emit("album-art-updated", Some(s_url));
-                            }
-                            if let Some(pal) = anim.palette {
-                                *st.current_palette.lock().unwrap() = pal.clone();
-                                let _ = app_art.emit("palette-updated", &pal);
-                            }
-                            if let Some(v_url) = anim.video_url {
-                                *st.current_animated_art.lock().unwrap() = Some(v_url.clone());
-                                let _ = app_art.emit("animated-art-updated", Some(v_url));
-                            }
-                        }
-                    }
-                });
-            } else if poll_res.album_art_min_dim > 0 && poll_res.album_art_min_dim < 500 {
-                let app_art = app.clone();
-                let title_art = media.title.clone();
-                let artist_art = media.artist.clone();
-                let expected_art_id = track_id.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Some((hi_url, hi_pal)) = fetch_hires_album_art(&title_art, &artist_art).await {
-                        let st = app_art.state::<SharedState>();
-                        let cur = st.current_media.lock().unwrap();
-                        let cur_id = format!("{}|{}", cur.title.trim(), cur.artist.trim());
-                        drop(cur);
-                        if cur_id == expected_art_id {
-                            *st.current_album_art.lock().unwrap() = Some(hi_url.clone());
-                            *st.current_palette.lock().unwrap() = hi_pal.clone();
-                            let _ = app_art.emit("album-art-updated", Some(hi_url));
-                            let _ = app_art.emit("palette-updated", &hi_pal);
-                        }
-                    }
-                });
-            }
-
-            *state.current_media.lock().unwrap() = media.clone();
-            let _ = app.emit("media-tick", &media);
-
-            if track_changed {
-                last_emitted_track = track_id.clone();
-                let _ = app.emit("track-changed", &media);
-
-                let app_clone = app.clone();
-                let title = media.title.clone();
-                let artist = media.artist.clone();
-                let album = media.album.clone();
-                let dur = media.duration_ms;
-                let expected_id = track_id.clone();
-                tauri::async_runtime::spawn(async move {
-                    let fetched = fetch_lyrics(&title, &artist, &album, dur, false).await;
-                    let st = app_clone.state::<SharedState>();
-                    let cur = st.current_media.lock().unwrap();
-                    let cur_id = format!("{}|{}", cur.title.trim(), cur.artist.trim());
-                    drop(cur);
-                    if cur_id == expected_id {
-                        *st.current_lyrics.lock().unwrap() = fetched.clone();
-                        let _ = app_clone.emit("lyrics-loaded", &fetched);
-                    }
-                });
-            }
-
-            let now = now_epoch_ms();
-            if media.has_session {
-                last_session_seen_ms = Some(now);
-            }
-            if track_changed {
-                last_track_switch_ms = Some(now);
-                paused_since_ms = None;
-            }
-            if media.is_playing {
-                paused_since_ms = None;
-            } else if last_playing {
-                paused_since_ms = Some(now);
-            }
-            last_playing = media.is_playing;
-
-            let in_skip_grace = last_session_seen_ms
-                .map(|t| now.saturating_sub(t) < 2500)
-                .unwrap_or(false)
-                || last_track_switch_ms
-                    .map(|t| now.saturating_sub(t) < 1800)
-                    .unwrap_or(false);
-            let effective_has_session = media.has_session || in_skip_grace;
-            let is_fullscreen = *state.is_fullscreen.lock().unwrap();
-
-            let fade_delay_ms = cfg.pause_fade_delay_secs * 1000;
-            let should_be_visible = preview_active
-                || (cfg.enabled
-                    && effective_has_session
-                    && (media.is_playing
-                        || is_fullscreen
-                        || in_skip_grace
-                        || paused_since_ms
-                            .map(|t| now.saturating_sub(t) < fade_delay_ms)
-                            .unwrap_or(false)));
-
-            *state.is_wallpaper_visible.lock().unwrap() = should_be_visible;
-
-            if let Some(wp) = app.get_webview_window("wallpaper") {
-                if should_be_visible && !window_shown {
-                    window_shown = true;
-                    visibility_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    if is_fullscreen {
-                        wallpaper::set_fullscreen(
-                            &wp,
-                            cfg.target_monitor,
-                            true,
-                            cfg.attach_to_desktop,
-                        );
-                    } else {
-                        wallpaper::keep_bottom(&wp, cfg.target_monitor, cfg.attach_to_desktop);
-                    }
-                    wallpaper::set_visible(&wp, true);
-                    let _ = wp.emit("visibility-change", true);
-                } else if !should_be_visible && window_shown {
-                    window_shown = false;
-                    let hide_gen =
-                        visibility_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-                    let gen_check = visibility_gen.clone();
-                    let app_check = app.clone();
-                    let _ = wp.emit("visibility-change", false);
-                    let wp_hide = wp.clone();
-                    tauri::async_runtime::spawn(async move {
-                        tokio::time::sleep(Duration::from_millis(850)).await;
-                        if gen_check.load(std::sync::atomic::Ordering::SeqCst) == hide_gen
-                            && !*app_check.state::<SharedState>().is_wallpaper_visible.lock().unwrap()
-                        {
-                            wallpaper::set_visible(&wp_hide, false);
-                        }
-                    });
-                }
-            }
-
-            // Poll fast while waiting for delayed SMTC cover art after a skip, otherwise steady 280ms/550ms
-            let sleep_ms = if media.has_session && !has_art_for_track {
-                140
-            } else if media.is_playing {
-                280
-            } else {
-                550
-            };
-            tokio::select! {
-                _ = tokio::time::sleep(Duration::from_millis(sleep_ms)) => {}
-                _ = media_wake.notified() => {}
-            }
-        }
-    });
-}
-
-fn spawn_pill_hover_loop(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
-        let mut expanded = false;
-        let mut leave_ticks = 0u32;
-        // Bumped every time the pill opens, so a delayed click-through from a previous
-        // close never disables clicks while the pill is open again.
-        let hover_gen = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-
-        loop {
-            let target_monitor = {
-                let st = app.state::<SharedState>();
-                let cfg = st.config.lock().unwrap();
-                cfg.target_monitor
-            };
-            let pill_scale = app
-                .get_webview_window("pill")
-                .and_then(|p| p.scale_factor().ok())
-                .unwrap_or(1.0);
-            let inside = wallpaper::is_cursor_in_pill_zone(target_monitor, expanded, pill_scale);
-
-            if inside {
-                leave_ticks = 0;
-                if !expanded {
-                    expanded = true;
-                    hover_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    if let Some(pill) = app.get_webview_window("pill") {
-                        wallpaper::set_click_through(&pill, false);
-                        let _ = pill.emit("pill-hover", true);
-                    }
-                }
-            } else if expanded {
-                leave_ticks += 1;
-                if leave_ticks >= 9 {
-                    // ~360ms grace before tucking back up, so small cursor dips never cancel a click
-                    expanded = false;
-                    leave_ticks = 0;
-                    if let Some(pill) = app.get_webview_window("pill") {
-                        let _ = pill.emit("pill-hover", false);
-                        // Enable click-through only after the hide event, on a tiny delay,
-                        // so a click near the edge is never swallowed by a closing window.
-                        let pill_ct = pill.clone();
-                        let gen_at_close = hover_gen.load(std::sync::atomic::Ordering::SeqCst);
-                        let gen_watch = hover_gen.clone();
-                        tauri::async_runtime::spawn(async move {
-                            tokio::time::sleep(Duration::from_millis(120)).await;
-                            if gen_watch.load(std::sync::atomic::Ordering::SeqCst) == gen_at_close {
-                                wallpaper::set_click_through(&pill_ct, true);
-                            }
-                        });
-                    }
-                }
-            }
-
-            tokio::time::sleep(Duration::from_millis(40)).await;
-        }
-    });
 }
 
 #[cfg(windows)]

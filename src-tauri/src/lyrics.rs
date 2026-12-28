@@ -10,7 +10,7 @@ fn http_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
-            .user_agent("FisheyeLyricsWallpaper/0.3.0 (desktop-app)")
+            .user_agent(crate::http_utils::APP_USER_AGENT)
             .connect_timeout(std::time::Duration::from_secs(2))
             .timeout(std::time::Duration::from_secs(4))
             .pool_max_idle_per_host(6)
@@ -92,13 +92,60 @@ fn load_cached(title: &str, artist: &str, duration_secs: u64) -> Option<SyncedLy
     Some(parsed)
 }
 
+const MAX_CACHE_FILES: usize = 500;
+const MAX_CACHE_BYTES: u64 = 20 * 1024 * 1024;
+
+fn prune_cache_dir(dir: &std::path::Path, max_files: usize, max_bytes: u64) {
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
+    let mut total_bytes: u64 = 0;
+
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if !meta.is_file() {
+                continue;
+            }
+            let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+            let len = meta.len();
+            total_bytes = total_bytes.saturating_add(len);
+            entries.push((mtime, len, path));
+        }
+    }
+
+    if entries.len() <= max_files && total_bytes <= max_bytes {
+        return;
+    }
+
+    entries.sort_by_key(|(mtime, _, _)| *mtime);
+    let mut remaining = entries.len();
+    for (_, len, path) in entries {
+        if remaining <= max_files && total_bytes <= max_bytes {
+            break;
+        }
+        if fs::remove_file(&path).is_ok() {
+            remaining = remaining.saturating_sub(1);
+            total_bytes = total_bytes.saturating_sub(len);
+        }
+    }
+}
+
 fn save_cached(title: &str, artist: &str, duration_secs: u64, lyrics: &SyncedLyrics) {
     let path = cache_key_path(title, artist, duration_secs);
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
     if let Ok(json) = serde_json::to_string(lyrics) {
-        let _ = fs::write(path, json);
+        if fs::write(&path, json).is_ok() {
+            if let Some(parent) = path.parent() {
+                prune_cache_dir(parent, MAX_CACHE_FILES, MAX_CACHE_BYTES);
+            }
+        }
     }
 }
 
@@ -130,6 +177,23 @@ fn decode_xml_entities(input: &str) -> String {
     out
 }
 
+/// Parses fractional seconds (`""`, `"5"`, `"45"`, `"123"`, `"1234"`) into milliseconds without slicing non-ASCII text.
+fn parse_frac_ms(frac: &str) -> Option<u64> {
+    if frac.is_empty() {
+        return Some(0);
+    }
+    if !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let slice = frac.get(..3).unwrap_or(frac);
+    let val = slice.parse::<u64>().ok()?;
+    Some(match slice.len() {
+        1 => val * 100,
+        2 => val * 10,
+        _ => val,
+    })
+}
+
 /// Parses TTML timestamps: `ss.fff`, `m:ss.fff`, or `hh:mm:ss.fff`
 fn parse_ttml_time_ms(raw: &str) -> Option<u64> {
     let s = raw.trim().trim_end_matches('s');
@@ -138,12 +202,10 @@ fn parse_ttml_time_ms(raw: &str) -> Option<u64> {
         let mut it = sf.split('.');
         let secs = it.next()?.parse::<u64>().ok()?;
         let frac = it.next().unwrap_or("");
-        let ms = match frac.len() {
-            0 => 0,
-            1 => frac.parse::<u64>().ok()? * 100,
-            2 => frac.parse::<u64>().ok()? * 10,
-            _ => frac[..3].parse::<u64>().ok()?,
-        };
+        if it.next().is_some() {
+            return None;
+        }
+        let ms = parse_frac_ms(frac)?;
         Some(secs * 1000 + ms)
     };
     match parts.len() {
@@ -290,12 +352,7 @@ pub fn parse_ttml(raw: &str, total_duration_ms: u64) -> (Vec<LyricLine>, bool) {
 }
 
 fn ts_to_ms(mins: u64, secs: u64, frac_str: &str) -> u64 {
-    let ms = match frac_str.len() {
-        0 => 0,
-        1 => frac_str.parse::<u64>().unwrap_or(0) * 100,
-        2 => frac_str.parse::<u64>().unwrap_or(0) * 10,
-        _ => frac_str[..3].parse::<u64>().unwrap_or(0),
-    };
+    let ms = parse_frac_ms(frac_str).unwrap_or(0);
     (mins * 60 + secs) * 1000 + ms
 }
 
@@ -342,7 +399,8 @@ pub fn parse_lrc(raw: &str, total_duration_ms: u64) -> (Vec<LyricLine>, bool) {
     let line_re = LINE_RE.get_or_init(|| Regex::new(r"^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\](.*)$").unwrap());
     let word_re = WORD_RE.get_or_init(|| Regex::new(r"<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>\s*([^<]+)").unwrap());
 
-    let mut entries: Vec<(u64, String, Vec<(u64, String)>)> = Vec::new();
+    type LrcEntry = (u64, String, Vec<(u64, String)>);
+    let mut entries: Vec<LrcEntry> = Vec::new();
     let mut any_word_timed = false;
 
     for raw_line in raw.lines() {
@@ -565,10 +623,11 @@ async fn fetch_ttml_from_url(
     duration_ms: u64,
 ) -> Option<SyncedLyrics> {
     let resp = client.get(url).send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let body = resp.json::<BetterLyricsResp>().await.ok()?;
+    let body = crate::http_utils::read_json_limited::<BetterLyricsResp>(
+        resp,
+        crate::http_utils::MAX_JSON_BYTES,
+    )
+    .await?;
     let ttml = body.ttml.as_deref().filter(|s| !s.trim().is_empty())?;
     let (lines, is_word_synced) = parse_ttml(ttml, duration_ms);
     if lines.is_empty() {
@@ -634,9 +693,11 @@ async fn fetch_lrclib(
 
     let mut matched: Option<LrclibTrack> = None;
     if let Ok(resp) = client.get(&get_url).send().await {
-        if resp.status().is_success() {
-            matched = resp.json::<LrclibTrack>().await.ok();
-        }
+        matched = crate::http_utils::read_json_limited::<LrclibTrack>(
+            resp,
+            crate::http_utils::MAX_JSON_BYTES,
+        )
+        .await;
     }
 
     if matched
@@ -654,16 +715,19 @@ async fn fetch_lrclib(
             urlencoding::encode(&query)
         );
         if let Ok(resp) = client.get(&search_url).send().await {
-            if resp.status().is_success() {
-                if let Ok(list) = resp.json::<Vec<LrclibTrack>>().await {
-                    if let Some(best) = list.into_iter().find(|t| {
-                        t.synced_lyrics
-                            .as_deref()
-                            .map(|s| !s.trim().is_empty())
-                            .unwrap_or(false)
-                    }) {
-                        matched = Some(best);
-                    }
+            if let Some(list) = crate::http_utils::read_json_limited::<Vec<LrclibTrack>>(
+                resp,
+                crate::http_utils::MAX_JSON_BYTES,
+            )
+            .await
+            {
+                if let Some(best) = list.into_iter().find(|t| {
+                    t.synced_lyrics
+                        .as_deref()
+                        .map(|s| !s.trim().is_empty())
+                        .unwrap_or(false)
+                }) {
+                    matched = Some(best);
                 }
             }
         }
@@ -738,4 +802,124 @@ pub async fn fetch_lyrics(
         save_cached(clean_title, clean_artist, duration_secs, &result);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ttml_time_parses_valid_and_rejects_non_ascii_without_panic() {
+        assert_eq!(parse_ttml_time_ms("5.2s"), Some(5200));
+        assert_eq!(parse_ttml_time_ms("1:05.45"), Some(65450));
+        assert_eq!(parse_ttml_time_ms("01:02:03.4567"), Some(3_723_456));
+        assert_eq!(parse_ttml_time_ms(""), None);
+        assert_eq!(parse_ttml_time_ms("abc"), None);
+        // Non-ASCII multi-byte UTF-8 in fractional part must return None instead of panicking
+        assert_eq!(parse_ttml_time_ms("1.éé"), None);
+        assert_eq!(parse_ttml_time_ms("0:02.🎵🎶"), None);
+        assert_eq!(parse_ttml_time_ms("1:2:3:4"), None);
+    }
+
+    #[test]
+    fn parse_ttml_word_synced_unicode_and_malformed() {
+        let ttml = r#"
+        <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+          <body><div>
+            <p begin="0:01.00" end="0:04.50">
+              <span begin="0:01.00" end="0:02.00">Lanterns</span>
+              <span begin="0:02.10" end="0:03.20">glowing &amp; bright&#8217;</span>
+              <span ttm:role="x-bg"><span begin="0:03.00" end="0:04.00">(echo)</span></span>
+            </p>
+            <p begin="invalid" end="0:05.00">Skipped line</p>
+            <p begin="0:05.00">夜空に星が流れる</p>
+          </div></body>
+        </tt>"#;
+
+        let (lines, word_synced) = parse_ttml(ttml, 20_000);
+        assert!(word_synced);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].start_ms, 1000);
+        assert_eq!(lines[0].words.len(), 2);
+        assert_eq!(lines[0].words[0].text, "Lanterns");
+        assert_eq!(lines[0].words[1].text, "glowing & bright’");
+        assert_eq!(lines[1].text, "夜空に星が流れる");
+        assert!(!lines[1].words.is_empty());
+    }
+
+    #[test]
+    fn parse_lrc_standard_enhanced_and_malformed() {
+        let lrc = "\
+[ti:Made Up Song]
+not a timestamp line
+[00:12.50] Café lights under rain
+[00:04.1] <00:04.10> Paper <00:05.20> boats <00:06.30> drift
+[00:20.00]
+";
+        let (lines, word_synced) = parse_lrc(lrc, 30_000);
+        assert!(word_synced);
+        assert_eq!(lines.len(), 2);
+        // Sorted by timestamp
+        assert_eq!(lines[0].start_ms, 4100);
+        assert_eq!(lines[0].words.len(), 3);
+        assert_eq!(lines[0].words[1].text, "boats");
+        assert_eq!(lines[1].start_ms, 12500);
+        assert_eq!(lines[1].text, "Café lights under rain");
+    }
+
+    #[test]
+    fn parse_srt_and_vtt_with_unicode_and_bad_blocks() {
+        let vtt = "WEBVTT\r\n\r\nNOTE ignore this comment\r\n\r\n1\r\n00:00:02.500 --> 00:00:05.000\r\nSilver clouds drift\r\n\r\nbad block without timestamp\r\n\r\n2\r\n00:00:06,000 --> 00:00:08,250\r\n夢の中で 🌙\r\n";
+        let lines = parse_srt_or_vtt(vtt);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].start_ms, 2500);
+        assert_eq!(lines[0].end_ms, 5000);
+        assert_eq!(lines[0].text, "Silver clouds drift");
+        assert_eq!(lines[1].start_ms, 6000);
+        assert_eq!(lines[1].text, "夢の中で 🌙");
+    }
+
+    #[test]
+    fn parse_plain_text_and_local_file_dispatch() {
+        let plain = "First made-up line\n\nSecond café line\nThird 星 line";
+        let parsed = parse_local_file_content("notes.txt", plain, 12_000);
+        assert_eq!(parsed.source, "local");
+        assert!(!parsed.is_word_synced);
+        assert_eq!(parsed.lines.len(), 3);
+        assert_eq!(parsed.lines[0].start_ms, 0);
+        assert_eq!(parsed.lines[1].start_ms, 4000);
+        assert_eq!(parsed.lines[2].text, "Third 星 line");
+
+        let empty = parse_local_file_content("empty.txt", "   \n  ", 10_000);
+        assert!(empty.lines.is_empty());
+    }
+
+    #[test]
+    fn prune_cache_dir_removes_oldest_files_first() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "ficheye_cache_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let base = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        for i in 0..4u64 {
+            let p = temp_dir.join(format!("track_{i}.json"));
+            let f = fs::File::create(&p).unwrap();
+            use std::io::Write;
+            let mut f = f;
+            f.write_all(b"{\"lines\":[]}").unwrap();
+            let _ = f.set_modified(base + std::time::Duration::from_secs(i * 10));
+        }
+
+        // Cap at 2 files: track_0 and track_1 (oldest) must be removed, track_2 and track_3 kept
+        prune_cache_dir(&temp_dir, 2, 1024 * 1024);
+        assert!(!temp_dir.join("track_0.json").exists());
+        assert!(!temp_dir.join("track_1.json").exists());
+        assert!(temp_dir.join("track_2.json").exists());
+        assert!(temp_dir.join("track_3.json").exists());
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
 }

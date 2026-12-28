@@ -101,3 +101,21 @@ npm run tauri build
 - Built by [Manan Lilawala](https://github.com/mananlilawala)
 - Website: [ficheye-lyrics.vercel.app](https://ficheye-lyrics.vercel.app)
 - Portfolio: [mananlilawala](https://github.com/mananlilawala/my_portfolio)
+
+## Privacy
+
+Ficheye Lyrics does not use analytics, crash reporting, telemetry, or user accounts. Track detection runs locally via Windows System Media Transport Controls (SMTC), and settings, per-track lyric offsets, and cached lyrics are stored locally on your machine.
+
+When a track plays (or when you change fonts), the app contacts the following external services:
+
+| Service | Data Sent | When |
+| :--- | :--- | :--- |
+| **BetterLyrics** (`api.betterlyrics.org`) & **Boidu Lyrics** (`lyrics-api.boidu.dev`) | Track title, artist, and duration in seconds | When a new track starts and no cached or imported lyrics exist |
+| **LRCLIB** (`lrclib.net`) | Track title, artist, album, and duration (or title + artist search query) | Fallback when BetterLyrics/Boidu returns no lyrics |
+| **Boidu Artwork** (`artwork.boidu.dev`) | Cleaned track title, artist, optional album, and duration | When a track starts, to fetch high-res static or animated MP4 cover art |
+| **iTunes Search** (`itunes.apple.com`) & **Deezer** (`api.deezer.com`) | Cleaned track title and artist | Fallback album art search when Windows SMTC does not provide a thumbnail |
+| **Google Fonts** (`fonts.googleapis.com`, `fonts.gstatic.com`) | Standard HTTP font stylesheet/file requests | `Plus Jakarta Sans` at wallpaper startup (`index.html`); other font families on demand when selected in Settings |
+
+## License
+
+Licensed under the [MIT License](./LICENSE) (c) 2026 Manan Lilawala.

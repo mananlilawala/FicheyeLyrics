@@ -10,7 +10,7 @@ fn http_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
-            .user_agent("FisheyeLyricsWallpaper/0.3.0 (desktop-app)")
+            .user_agent(crate::http_utils::APP_USER_AGENT)
             .connect_timeout(std::time::Duration::from_secs(2))
             .timeout(std::time::Duration::from_secs(6))
             .pool_max_idle_per_host(6)
@@ -78,7 +78,7 @@ pub fn now_epoch_ms() -> u64 {
 /// Encodes album art cleanly up to 640px (fast Triangle resize + JPEG 86)
 /// for instant IPC transfer and low WebView2 memory usage.
 fn encode_album_art_data_url(bytes: &[u8]) -> Option<(String, u32)> {
-    let img = image::load_from_memory(bytes).ok()?;
+    let img = crate::http_utils::decode_image_bounded(bytes)?;
     let (w, h) = (img.width(), img.height());
     let min_dim = w.min(h);
     let prepared = if w > 640 || h > 640 {
@@ -281,10 +281,11 @@ pub async fn fetch_animated_artwork(
     let client = http_client();
 
     let resp = client.get(&url).send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let body = resp.json::<BetterArtworkResp>().await.ok()?;
+    let body = crate::http_utils::read_json_limited::<BetterArtworkResp>(
+        resp,
+        crate::http_utils::MAX_JSON_BYTES,
+    )
+    .await?;
     let video_url = body
         .video_url
         .filter(|u| u.starts_with("https://") && u.contains(".mp4"));
@@ -293,12 +294,15 @@ pub async fn fetch_animated_artwork(
     let mut palette = None;
     if let Some(s_url) = body.static_url.filter(|u| u.starts_with("https://")) {
         if let Ok(img_resp) = client.get(&s_url).send().await {
-            if img_resp.status().is_success() {
-                if let Ok(bytes) = img_resp.bytes().await {
-                    if !bytes.is_empty() {
-                        palette = Some(extract_palette(&bytes));
-                        static_data_url = encode_album_art_data_url(&bytes).map(|(u, _)| u);
-                    }
+            if let Some(bytes) = crate::http_utils::read_response_limited(
+                img_resp,
+                crate::http_utils::MAX_IMAGE_BYTES,
+            )
+            .await
+            {
+                if !bytes.is_empty() {
+                    palette = Some(extract_palette(&bytes));
+                    static_data_url = encode_album_art_data_url(&bytes).map(|(u, _)| u);
                 }
             }
         }
@@ -325,10 +329,11 @@ async fn fetch_itunes_art(
         urlencoding::encode(query)
     );
     let resp = client.get(&itunes_url).send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let body = resp.json::<ItunesResp>().await.ok()?;
+    let body = crate::http_utils::read_json_limited::<ItunesResp>(
+        resp,
+        crate::http_utils::MAX_JSON_BYTES,
+    )
+    .await?;
     let best = body.results.into_iter().find(|item| {
         let t_ok = item
             .track_name
@@ -352,10 +357,11 @@ async fn fetch_itunes_art(
     let art100 = best.artwork_url100?;
     let art_hi = art100.replace("100x100bb", "600x600bb");
     let img_resp = client.get(&art_hi).send().await.ok()?;
-    if !img_resp.status().is_success() {
-        return None;
-    }
-    let bytes = img_resp.bytes().await.ok()?;
+    let bytes = crate::http_utils::read_response_limited(
+        img_resp,
+        crate::http_utils::MAX_IMAGE_BYTES,
+    )
+    .await?;
     if bytes.is_empty() {
         return None;
     }
@@ -375,10 +381,11 @@ async fn fetch_deezer_art(
         urlencoding::encode(query)
     );
     let resp = client.get(&deezer_url).send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let body = resp.json::<DeezerResp>().await.ok()?;
+    let body = crate::http_utils::read_json_limited::<DeezerResp>(
+        resp,
+        crate::http_utils::MAX_JSON_BYTES,
+    )
+    .await?;
     let best = body.data.into_iter().find(|item| {
         let t_ok = item
             .title
@@ -402,10 +409,11 @@ async fn fetch_deezer_art(
     })?;
     let cover_url = best.album.and_then(|alb| alb.cover_big.or(alb.cover_xl))?;
     let img_resp = client.get(&cover_url).send().await.ok()?;
-    if !img_resp.status().is_success() {
-        return None;
-    }
-    let bytes = img_resp.bytes().await.ok()?;
+    let bytes = crate::http_utils::read_response_limited(
+        img_resp,
+        crate::http_utils::MAX_IMAGE_BYTES,
+    )
+    .await?;
     if bytes.is_empty() {
         return None;
     }
