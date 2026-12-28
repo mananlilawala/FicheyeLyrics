@@ -399,7 +399,8 @@ pub fn parse_lrc(raw: &str, total_duration_ms: u64) -> (Vec<LyricLine>, bool) {
     let line_re = LINE_RE.get_or_init(|| Regex::new(r"^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\](.*)$").unwrap());
     let word_re = WORD_RE.get_or_init(|| Regex::new(r"<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>\s*([^<]+)").unwrap());
 
-    let mut entries: Vec<(u64, String, Vec<(u64, String)>)> = Vec::new();
+    type LrcEntry = (u64, String, Vec<(u64, String)>);
+    let mut entries: Vec<LrcEntry> = Vec::new();
     let mut any_word_timed = false;
 
     for raw_line in raw.lines() {

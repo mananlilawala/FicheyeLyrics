@@ -17,7 +17,6 @@ pub struct MonitorInfo {
 #[cfg(windows)]
 pub mod win {
     use super::*;
-    use std::ffi::c_void;
     use windows::core::s;
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
@@ -171,7 +170,7 @@ pub mod win {
 
     fn get_window_hwnd(window: &WebviewWindow) -> Option<HWND> {
         let raw = window.hwnd().ok()?;
-        Some(HWND(raw.0 as *mut c_void))
+        Some(HWND(raw.0))
     }
 
     /// Computes window position relative to the parent host (client coords for WorkerW/Progman,
@@ -413,6 +412,7 @@ pub mod win {
         }
     }
 
+    #[cfg(test)]
     pub fn is_cursor_in_pill_zone(target_monitor: Option<usize>, expanded: bool, scale: f64) -> bool {
         let Some(mon) = pick_monitor(target_monitor) else {
             return false;
@@ -587,6 +587,7 @@ pub fn check_pill_zone(
     PillZoneCheck { inside, near_top }
 }
 
+#[cfg(test)]
 pub fn is_cursor_in_pill_zone(target_monitor: Option<usize>, expanded: bool, scale: f64) -> bool {
     #[cfg(windows)]
     {
