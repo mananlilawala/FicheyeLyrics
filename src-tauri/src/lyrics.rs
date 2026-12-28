@@ -92,13 +92,60 @@ fn load_cached(title: &str, artist: &str, duration_secs: u64) -> Option<SyncedLy
     Some(parsed)
 }
 
+const MAX_CACHE_FILES: usize = 500;
+const MAX_CACHE_BYTES: u64 = 20 * 1024 * 1024;
+
+fn prune_cache_dir(dir: &std::path::Path, max_files: usize, max_bytes: u64) {
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
+    let mut total_bytes: u64 = 0;
+
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if !meta.is_file() {
+                continue;
+            }
+            let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+            let len = meta.len();
+            total_bytes = total_bytes.saturating_add(len);
+            entries.push((mtime, len, path));
+        }
+    }
+
+    if entries.len() <= max_files && total_bytes <= max_bytes {
+        return;
+    }
+
+    entries.sort_by_key(|(mtime, _, _)| *mtime);
+    let mut remaining = entries.len();
+    for (_, len, path) in entries {
+        if remaining <= max_files && total_bytes <= max_bytes {
+            break;
+        }
+        if fs::remove_file(&path).is_ok() {
+            remaining = remaining.saturating_sub(1);
+            total_bytes = total_bytes.saturating_sub(len);
+        }
+    }
+}
+
 fn save_cached(title: &str, artist: &str, duration_secs: u64, lyrics: &SyncedLyrics) {
     let path = cache_key_path(title, artist, duration_secs);
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
     if let Ok(json) = serde_json::to_string(lyrics) {
-        let _ = fs::write(path, json);
+        if fs::write(&path, json).is_ok() {
+            if let Some(parent) = path.parent() {
+                prune_cache_dir(parent, MAX_CACHE_FILES, MAX_CACHE_BYTES);
+            }
+        }
     }
 }
 
@@ -844,5 +891,34 @@ not a timestamp line
 
         let empty = parse_local_file_content("empty.txt", "   \n  ", 10_000);
         assert!(empty.lines.is_empty());
+    }
+
+    #[test]
+    fn prune_cache_dir_removes_oldest_files_first() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "ficheye_cache_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let base = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        for i in 0..4u64 {
+            let p = temp_dir.join(format!("track_{i}.json"));
+            let f = fs::File::create(&p).unwrap();
+            use std::io::Write;
+            let mut f = f;
+            f.write_all(b"{\"lines\":[]}").unwrap();
+            let _ = f.set_modified(base + std::time::Duration::from_secs(i * 10));
+        }
+
+        // Cap at 2 files: track_0 and track_1 (oldest) must be removed, track_2 and track_3 kept
+        prune_cache_dir(&temp_dir, 2, 1024 * 1024);
+        assert!(!temp_dir.join("track_0.json").exists());
+        assert!(!temp_dir.join("track_1.json").exists());
+        assert!(temp_dir.join("track_2.json").exists());
+        assert!(temp_dir.join("track_3.json").exists());
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }
