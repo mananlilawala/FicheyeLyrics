@@ -102,13 +102,18 @@ export class WordTimeline {
       };
     }
 
-    // Binary search last word with startMs <= positionMs
+    // Match BetterLyrics' 140ms anticipation lead-in so the entrance transition
+    // lands right on the vocal beat instead of starting late.
+    const LEAD_IN_MS = 140;
+    const lookupMs = positionMs + LEAD_IN_MS;
+
+    // Binary search last word with startMs <= lookupMs
     let lo = 0;
     let hi = this.words.length - 1;
     let idx = -1;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
-      if (this.words[mid].startMs <= positionMs) {
+      if (this.words[mid].startMs <= lookupMs) {
         idx = mid;
         lo = mid + 1;
       } else {
@@ -137,13 +142,14 @@ export class WordTimeline {
     const exiting = idx >= 3 ? this.words[idx - 3] : null;
 
     const wordDur = Math.max(180, active.endMs - active.startMs);
-    const elapsed = Math.max(0, positionMs - active.startMs);
-    const wordProgress = clamp(elapsed / wordDur, 0, 1);
+    const wordElapsed = Math.max(0, positionMs - active.startMs);
+    const wordProgress = clamp(wordElapsed / wordDur, 0, 1);
 
-    // Silky smooth, crisp word-swap motion (190–300ms ease-out-cubic, zero blur!)
+    // Trigger transition smoothly at startMs - 140ms (matching BetterLyricsView)
+    const transElapsed = Math.max(0, lookupMs - active.startMs);
     const speed = clamp(transitionSpeed, 0.5, 2.0);
     const transMs = clamp((wordDur * 0.48) / speed, 185 / speed, 300 / speed);
-    const rawT = clamp(elapsed / Math.max(70, transMs), 0, 1);
+    const rawT = clamp(transElapsed / Math.max(70, transMs), 0, 1);
     const transitionProgress = easeOutCubic(rawT);
 
     // Zero blur — words stay 100% sharp throughout the entire motion

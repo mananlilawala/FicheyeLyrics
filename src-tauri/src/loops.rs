@@ -142,12 +142,19 @@ fn spawn_track_art_fetch(
     }
 }
 
-fn spawn_track_lyrics_fetch(app: &AppHandle, media: &MediaSnapshot, track_id: &str) {
+fn spawn_track_lyrics_fetch(
+    app: &AppHandle,
+    media: &MediaSnapshot,
+    track_id: &str,
+    media_wake: &Arc<Notify>,
+) {
     let app_clone = app.clone();
+    let wake_clone = media_wake.clone();
     let title = media.title.clone();
     let artist = media.artist.clone();
     let album = media.album.clone();
     let dur = media.duration_ms;
+    let needs_verify = media.requires_lyrics_verification;
     let expected_id = track_id.to_string();
     tauri::async_runtime::spawn(async move {
         let fetched = fetch_lyrics(&title, &artist, &album, dur, false).await;
@@ -156,6 +163,15 @@ fn spawn_track_lyrics_fetch(app: &AppHandle, media: &MediaSnapshot, track_id: &s
         let cur_id = format!("{}|{}", cur.title.trim(), cur.artist.trim());
         drop(cur);
         if cur_id == expected_id {
+            if needs_verify {
+                let has_lyrics = !fetched.lines.is_empty() && fetched.source != "none";
+                *st.verified_song_track.lock().unwrap() = if has_lyrics {
+                    Some(expected_id.clone())
+                } else {
+                    None
+                };
+                wake_clone.notify_one();
+            }
             *st.current_lyrics.lock().unwrap() = fetched.clone();
             let _ = app_clone.emit("lyrics-loaded", &fetched);
         }
@@ -165,25 +181,31 @@ fn spawn_track_lyrics_fetch(app: &AppHandle, media: &MediaSnapshot, track_id: &s
 fn compute_should_be_visible(
     loop_state: &mut MediaLoopState,
     media: &MediaSnapshot,
+    track_id: &str,
+    verified_song_track: Option<&str>,
     cfg: &AppConfig,
     preview_active: bool,
     is_fullscreen: bool,
     track_changed: bool,
 ) -> bool {
+    let song_verified = !media.requires_lyrics_verification
+        || verified_song_track == Some(track_id);
+    let session_active = media.has_session && song_verified;
+
     let now = now_epoch_ms();
-    if media.has_session {
+    if session_active {
         loop_state.last_session_seen_ms = Some(now);
     }
-    if track_changed {
+    if track_changed && song_verified {
         loop_state.last_track_switch_ms = Some(now);
         loop_state.paused_since_ms = None;
     }
-    if media.is_playing {
+    if media.is_playing && song_verified {
         loop_state.paused_since_ms = None;
     } else if loop_state.last_playing {
         loop_state.paused_since_ms = Some(now);
     }
-    loop_state.last_playing = media.is_playing;
+    loop_state.last_playing = media.is_playing && song_verified;
 
     let in_skip_grace = loop_state
         .last_session_seen_ms
@@ -193,13 +215,13 @@ fn compute_should_be_visible(
             .last_track_switch_ms
             .map(|t| now.saturating_sub(t) < 1800)
             .unwrap_or(false);
-    let effective_has_session = media.has_session || in_skip_grace;
+    let effective_has_session = session_active || in_skip_grace;
     let fade_delay_ms = cfg.pause_fade_delay_secs * 1000;
 
     preview_active
         || (cfg.enabled
             && effective_has_session
-            && (media.is_playing
+            && ((media.is_playing && song_verified)
                 || is_fullscreen
                 || in_skip_grace
                 || loop_state
@@ -318,13 +340,19 @@ pub fn spawn_media_loop(app: AppHandle, media_wake: Arc<Notify>) {
 
             if track_changed {
                 loop_state.last_emitted_track = track_id.clone();
+                if media.requires_lyrics_verification {
+                    *state.verified_song_track.lock().unwrap() = None;
+                }
                 let _ = app.emit("track-changed", &media);
-                spawn_track_lyrics_fetch(&app, &media, &track_id);
+                spawn_track_lyrics_fetch(&app, &media, &track_id, &media_wake);
             }
 
+            let verified_track = state.verified_song_track.lock().unwrap().clone();
             let should_be_visible = compute_should_be_visible(
                 &mut loop_state,
                 &media,
+                &track_id,
+                verified_track.as_deref(),
                 &cfg,
                 preview_active,
                 is_fullscreen,
@@ -349,8 +377,8 @@ pub fn spawn_media_loop(app: AppHandle, media_wake: Arc<Notify>) {
 pub fn spawn_pill_hover_loop(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut expanded = false;
+        let mut enter_ticks = 0u32;
         let mut leave_ticks = 0u32;
-        let hover_gen = Arc::new(AtomicU64::new(0));
         let mut last_cursor: Option<(i32, i32)> = None;
         let mut cached_monitor: Option<MonitorInfo> = None;
         let mut cached_scale: f64 = 1.0;
@@ -360,7 +388,7 @@ pub fn spawn_pill_hover_loop(app: AppHandle) {
             let cur_pt = wallpaper::get_cursor_pos();
             let cursor_moved = cur_pt != last_cursor;
 
-            if !expanded && !cursor_moved {
+            if !expanded && enter_ticks == 0 && !cursor_moved {
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 continue;
             }
@@ -395,34 +423,38 @@ pub fn spawn_pill_hover_loop(app: AppHandle) {
             if zone.inside {
                 leave_ticks = 0;
                 if !expanded {
-                    expanded = true;
-                    hover_gen.fetch_add(1, Ordering::SeqCst);
-                    if let Some(pill) = app.get_webview_window("pill") {
-                        wallpaper::set_click_through(&pill, false);
-                        let _ = pill.emit("pill-hover", true);
+                    // Require a brief ~160ms dwell on the top-center nub so quick tab clicks pass through
+                    enter_ticks += 1;
+                    if enter_ticks >= 4 {
+                        expanded = true;
+                        enter_ticks = 0;
+                        if let Some(pill) = app.get_webview_window("pill") {
+                            wallpaper::set_click_through(&pill, false);
+                            let _ = pill.emit("pill-hover", true);
+                        }
                     }
                 }
-            } else if expanded {
-                leave_ticks += 1;
-                if leave_ticks >= 9 {
-                    expanded = false;
-                    leave_ticks = 0;
-                    if let Some(pill) = app.get_webview_window("pill") {
-                        let _ = pill.emit("pill-hover", false);
-                        let pill_ct = pill.clone();
-                        let gen_at_close = hover_gen.load(Ordering::SeqCst);
-                        let gen_watch = hover_gen.clone();
-                        tauri::async_runtime::spawn(async move {
-                            tokio::time::sleep(Duration::from_millis(120)).await;
-                            if gen_watch.load(Ordering::SeqCst) == gen_at_close {
-                                wallpaper::set_click_through(&pill_ct, true);
-                            }
-                        });
+            } else {
+                enter_ticks = 0;
+                if expanded {
+                    leave_ticks += 1;
+                    if leave_ticks >= 2 {
+                        expanded = false;
+                        leave_ticks = 0;
+                        if let Some(pill) = app.get_webview_window("pill") {
+                            // Restore click-through immediately so tabs/address bar underneath work at once
+                            wallpaper::set_click_through(&pill, true);
+                            let _ = pill.emit("pill-hover", false);
+                        }
                     }
                 }
             }
 
-            let sleep_ms = if expanded || zone.near_top { 40 } else { 120 };
+            let sleep_ms = if expanded || enter_ticks > 0 || zone.near_top {
+                40
+            } else {
+                120
+            };
             tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
         }
     });

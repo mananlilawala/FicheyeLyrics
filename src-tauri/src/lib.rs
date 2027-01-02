@@ -28,6 +28,7 @@ pub struct SharedState {
     pub preview_active: Mutex<bool>,
     pub is_fullscreen: Mutex<bool>,
     pub is_wallpaper_visible: Mutex<bool>,
+    pub verified_song_track: Mutex<Option<String>>,
     pub media_wake: Arc<Notify>,
 }
 
@@ -296,6 +297,7 @@ pub fn run() {
             preview_active: Mutex::new(false),
             is_fullscreen: Mutex::new(false),
             is_wallpaper_visible: Mutex::new(false),
+            verified_song_track: Mutex::new(None),
             media_wake,
         })
         .invoke_handler(tauri::generate_handler![
