@@ -375,9 +375,11 @@ pub mod win {
             );
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
+        let _ = window.set_ignore_cursor_events(true);
     }
 
     pub fn set_click_through(window: &WebviewWindow, ignore: bool) {
+        let _ = window.set_ignore_cursor_events(ignore);
         let Some(hwnd) = get_window_hwnd(window) else {
             return;
         };
@@ -576,12 +578,13 @@ pub fn check_pill_zone(
     let near_top = pt.1 >= mon.y && pt.1 <= mon.y + near_top_h;
 
     let inside = if expanded {
-        let half_w = (278.0 * s).round() as i32;
-        let h = (76.0 * s).round() as i32;
+        let half_w = (264.0 * s).round() as i32;
+        let h = (66.0 * s).round() as i32;
         pt.1 >= mon.y && pt.1 <= mon.y + h && (pt.0 - cx).abs() <= half_w
     } else {
-        let half_w = (190.0 * s).round() as i32;
-        let h = (14.0 * s).round() as i32;
+        // Strictly match the visible 84px top-edge nub so clicking browser tabs never triggers the pill
+        let half_w = (46.0 * s).round() as i32;
+        let h = (7.0 * s).round() as i32;
         pt.1 >= mon.y && pt.1 <= mon.y + h && (pt.0 - cx).abs() <= half_w
     };
     PillZoneCheck { inside, near_top }
